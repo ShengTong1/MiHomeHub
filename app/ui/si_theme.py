@@ -16,6 +16,7 @@
 """
 
 from string import Template
+import re
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
@@ -499,6 +500,18 @@ QFrame#voicePanel {
 """)
 
 
+_QSS_PLACEHOLDER_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _qss_identifiers(template: str) -> set[str]:
+    """提取模板占位符名。
+
+    string.Template 无公开的 get_identifiers()（3.11 才在某些实现出现，
+    且非标准 API），这里用正则直接扫描 $KEY，兼容全部受支持的 Python。
+    """
+    return set(_QSS_PLACEHOLDER_RE.findall(template))
+
+
 def build_qss() -> str:
     """由当前调色板生成全局 QSS。"""
     values = palette()
@@ -507,7 +520,7 @@ def build_qss() -> str:
         DANGER=DANGER, WHITE=WHITE,
     )
     # 缺键早失败：模板新增占位符而某套调色板漏配时给出可读报错
-    missing = set(_QSS_TEMPLATE.get_identifiers()) - set(values)
+    missing = _qss_identifiers(_QSS_TEMPLATE.template) - set(values)
     assert not missing, f"QSS 模板占位符缺少调色板键: {missing}"
     return _QSS_TEMPLATE.substitute(values)
 

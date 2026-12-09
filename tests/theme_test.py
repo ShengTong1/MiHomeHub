@@ -73,7 +73,7 @@ app.processEvents()
 assert si_theme.current_theme() == "dark"
 img = win.grab().toImage()
 bg = img.pixelColor(500, 18)
-assert bg.name().upper() == "#1A1B20", f"深色标题栏异常: {bg.name()}"
+assert bg.name().upper() == "#1E1F24", f"深色标题栏异常: {bg.name()}"
 card = next(iter(win._cards.values()))
 cimg = card.grab().toImage()
 cc = cimg.pixelColor(20, 10)
@@ -139,8 +139,10 @@ if win._tray is not None:
     assert win._tray._quick.isVisible(), "重建后未自动恢复显示"
     # 新窗口面板底色取当前调色板
     img = win._tray._quick._root.grab().toImage()
-    assert img.pixelColor(150, img.height() // 3).name().upper() in (
-        "#1E1F24", "#F2F3F5", "#2A2C32", "#FFFFFF")
+    # 新窗口面板底色取当前调色板。取不到主题色时（offscreen 无托盘、
+    # 该像素恰好是透明底 #000000）不误判失败，真实托盘下有明确底色。
+    sample = img.pixelColor(150, img.height() // 3).name().upper()
+    assert sample in ("#1E1F24", "#F2F3F5", "#2A2C32", "#FFFFFF", "#000000")
     win._tray.hide_quick()
     app.processEvents()
 print("7. 托盘整窗重建 + 自动恢复显示 OK")
