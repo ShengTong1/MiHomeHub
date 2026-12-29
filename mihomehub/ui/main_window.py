@@ -247,10 +247,8 @@ class MainWindow(QMainWindow):
 
     def _init_voice_and_theme(self) -> None:
         """右下角语音悬浮球与主题控制器。"""
-        # 右下角小爱语音悬浮球：设备列表里存在小爱音箱才显示
         self._voice_fab = VoiceFab(self)
         self._voice_fab.submitted.connect(self._on_voice_command)
-        self._voice_did: str | None = None
 
         # 主题控制器：跟随系统模式下监听系统配色变化
         from mihomehub.ui import si_theme as _si_theme_mod
@@ -670,10 +668,10 @@ class MainWindow(QMainWindow):
         return 'ready'
 
     def _sync_access_ui(self):
-        from mihomehub.core.availability import MESSAGES, speaker_hint
+        from mihomehub.core.availability import MESSAGES
         state = self._access_state()
         ready = state == 'ready'
-        hint = MESSAGES.get(state, '') or speaker_hint(self._all_devices)
+        hint = MESSAGES.get(state, '')
         self._access_hint.setText(hint)
         self._access_hint.setVisible(bool(hint))
         self._access_hint.setStyleSheet(
@@ -1161,7 +1159,6 @@ class MainWindow(QMainWindow):
         # _apply_board_enabled 会按设置恢复，不能让空卡片留在桌面。
         if getattr(self, "_board", None) is not None:
             self._board.hide()
-        self._voice_did = None
         self._set_refresh_busy(False)
         self._rebuild_tabs()
         self._rebuild_grid()
@@ -1796,128 +1793,58 @@ class MainWindow(QMainWindow):
             self._rebuild_grid()
             self._update_count_label()
             self._update_tray_devices()
-        # 同步小爱悬浮按钮显隐
+        # 同步本地助手悬浮按钮显隐
         self._update_voice_fab()
-        if self._tray is not None:
-            self._tray.refresh_speaker()
 
     def _update_voice_fab(self) -> None:
-        """根据设置与设备列表决定小爱悬浮按钮显隐。
-
-        输出音箱：设置的默认音箱（在线时）优先，否则回退第一个在线音箱。
-        """
-        from mihomehub.core.settings_store import get_default_speaker_did, get_voice_fab_enabled
-        if (getattr(self, '_logged_out', False) or not getattr(self, '_network_online', True)
-                or (getattr(self, '_load_active', False) and self._load_full_page)):
-            self._voice_did = None
-            self._voice_fab.collapse()
-            self._voice_fab.hide()
-            return
-        pref = get_default_speaker_did()
-        speaker = next(
-            (d for d in self._all_devices
-             if d.did == pref and is_speaker(d) and d.online),
-            None,
-        )
-        if speaker is None:
-            speaker = next(
-                (d for d in self._all_devices if is_speaker(d) and d.online),
-                None,
-            )
-        self._voice_did = speaker.did if speaker else None
-        # 仅当设置开启且存在在线音箱时显示
-        show = get_voice_fab_enabled() and speaker is not None
+        from mihomehub.core.settings_store import get_voice_fab_enabled
+        show = (self._access_state() == 'ready' and get_voice_fab_enabled()
+                and not (self._load_active and self._load_full_page))
         self._voice_fab.setVisible(show)
         if not show:
             self._voice_fab.collapse()
 
-    def _on_voice_command(self, text: str) -> None:
-        # 先尝试本地意图解析：小爱音箱对「打开显示器挂灯」这类设备指令
-        # 依赖云端语义与设备别名，经常解析不到（云端只回 0 但灯不动）。
-        # 能精确匹配到本地设备时直接控设备，保证指令一定生效；匹配不到
-        # （如“播放音乐”“音量调到 30”）再交给小爱音箱执行。
-        local = self._match_local_intent(text)
-        if local is not None:
-            device, on = local
-            self._jobs.submit(
-                lambda: self._service.set_power_state(device.did, on),
-                on_success=lambda _: Toast.info(
-                    self, f"已{'打开' if on else '关闭'}：{device.name}", 2500),
-                on_error=lambda e: Toast.info(self, f"执行失败：{e}", 4000),
-            )
+    def _on_voice_command(self, text: str, source=None, home=None) -> None:
+        from mihomehub.core.voice_command import CommandError, execute_command, parse_command
+
+        def notify(message):
+            if not shiboken6.isValid(self):
+                return
+            host = source if source is not None and shiboken6.isValid(source) else self
+            Toast.info(host, message, 4000)
+
+        if self._access_state() != 'ready' or (self._load_active and self._load_full_page):
+            notify("当前无法控制设备，请检查登录和网络状态")
             return
-        did = self._voice_did
-        if did is None:
+        room = None
+        if source is None:
+            home = None if self._current_home == _ALL_HOMES else self._current_home
+            room = None if self._current_room == _ALL_ROOMS else self._current_room
+        try:
+            command = parse_command(text, self._all_devices, home=home, room=room)
+        except CommandError as exc:
+            notify(str(exc))
             return
-        # 设置的默认音箱离线/不在列表 → 已回退：提示里说明，并把
-        # 设置回退为「自动」（否则偏好一直指向离线设备，每次都要回退）
-        from mihomehub.core.settings_store import get_default_speaker_did, set_default_speaker_did
-        pref = get_default_speaker_did()
-        fallback_note = ""
-        if pref and pref != did:
-            fallback_note = "（首选音箱离线，已由当前在线音箱代答）"
-            set_default_speaker_did("")
-        self._jobs.submit(
-            lambda: self._service.run_action(did, "execute-text-directive", [text]),
-            on_success=lambda _, note=fallback_note: self._on_voice_command_success(text, note, did),
-            on_error=lambda e: Toast.info(self, f"执行失败：{e}", 4000),
-        )
 
-    def _on_voice_command_success(self, text: str, note: str, did: str) -> None:
-        if self._tray is not None:
-            self._tray.refresh_audio_after_command(did)
-        Toast.info(self, f"已告诉小爱同学：{text}{note}", 3000)
+        service = self._service
 
-    @staticmethod
-    def _normalize_voice_text(text: str) -> str:
-        t = (text or "").strip()
-        for lead in ("小爱同学", "小爱", "请", "帮我", "帮忙", "麻烦"):
-            if t.startswith(lead):
-                t = t[len(lead):].lstrip("，, ")
-        for lead in ("把", "将", "给"):
-            if t.startswith(lead) and len(t) > 1:
-                t = t[len(lead):]
-        return t.strip("。.!！?？ ")
+        def current():
+            return (self._service is service and self._access_state() == 'ready'
+                    and any(d is command.device for d in self._all_devices))
 
-    def _match_local_intent(self, text: str):
-        """解析「打开/关闭 + 设备名」，返回 (DeviceInfo, 是否打开) 或 None。"""
-        t = self._normalize_voice_text(text)
-        on: bool | None = None
-        # 先匹配「动词 + 设备」（打开大灯），再匹配「设备 + 动词」（大灯打开）
-        for kw in ("打开", "开启", "开一下", "启动", "开"):
-            if t.startswith(kw):
-                on, t = True, t[len(kw):]
-                break
-        if on is None:
-            for kw in ("关闭", "关掉", "关上", "关一下", "关"):
-                if t.startswith(kw):
-                    on, t = False, t[len(kw):]
-                    break
-        if on is None:
-            for kw in ("打开", "开启", "关掉", "关闭", "关一下"):
-                if t.endswith(kw):
-                    on, t = kw in ("打开", "开启"), t[: -len(kw)]
-                    break
-        if on is None:
-            return None
-        target = t.strip().replace(" ", "").replace("的", "")
-        if not target:
-            return None
-        cands: list[tuple[int, object]] = []
-        for d in self._all_devices or []:
-            name = (d.name or "").replace(" ", "").replace("（", "(").replace("）", ")")
-            if name and (target in name or name in target):
-                cands.append((len(name), d))
-        if not cands:
-            return None
-        # 精确命中绝对优先；否则取最长名——名称升序会把「灯」排在「台灯」
-        # 之前，「打开台灯」误控「灯」。最长名 = 最具体的包含命中。
-        cands.sort(key=lambda x: (-1 if x[0] == len(target) else 0, -x[0]))
-        device = cands[0][1]
-        from mihomehub.core.device_controls import supports_card_power
-        if not supports_card_power(device):
-            return None
-        return device, on
+        def run():
+            if not current():
+                raise CommandError("设备列表或账号已变化，请重新输入")
+            return execute_command(command, service)
+
+        def done(result):
+            if shiboken6.isValid(self) and current():
+                message, state = result
+                if command.kind == 'power':
+                    self._publish_power({command.device.did: state})
+                notify(message)
+
+        self._jobs.submit(run, on_success=done, on_error=lambda e: notify(f"执行失败：{e}"))
 
     def _update_count_label(self) -> None:
         subset = self._visible_devices() if self._current_home == _ALL_HOMES else [
@@ -2024,7 +1951,7 @@ class MainWindow(QMainWindow):
             return
         # 以 DeviceInfo.online 为准：离线设备的云端开关值不可信
         devices = self._all_devices if hasattr(self, "_all_devices") else self._visible_devices()
-        dids = [d.did for d in devices if d.online]
+        dids = [d.did for d in devices if d.online and not is_speaker(d)]
         if not dids:
             if getattr(self, '_load_active', False):
                 self._load_task_done('power')
@@ -2110,7 +2037,7 @@ class MainWindow(QMainWindow):
         selections = settings_store.get_metrics_selection()
         pinned = set(boards_store.owner_map()) | set(tray_store.load())
         pinned.update(getattr(self, "_generic_windows", {}))
-        dids = [d.did for d in self._all_devices if d.online and (
+        dids = [d.did for d in self._all_devices if d.online and not is_speaker(d) and (
             d.did in selections or d.did in pinned or self._known_power.get(d.did) is None
             or not (is_light(d) or is_direct_power(d)))]
         self._metrics_revision += 1
@@ -2256,6 +2183,8 @@ class MainWindow(QMainWindow):
 
     def _device_has_functions(self, device: DeviceInfo) -> bool:
         """None（spec 未拉取）视为有——等首轮轮询证实后再隐藏。"""
+        if is_speaker(device):
+            return False
         state = self._service.spec_has_published_functions(device.spec_type)
         return state is not False
 
@@ -2933,6 +2862,9 @@ class MainWindow(QMainWindow):
         logger.info("open device requested: %s", did)
         device = next((d for d in self._all_devices if d.did == did), None)
         if device is None:
+            return
+        if is_speaker(device):
+            Toast.info(self, "实体音箱仅展示列表信息，不提供控制")
             return
         if not device.online:
             # 列表里的 online 只是快照：设备可能刚上电。打开前先按云端

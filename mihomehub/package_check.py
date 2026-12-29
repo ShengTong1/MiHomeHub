@@ -128,7 +128,7 @@ def check_package(report_path: str) -> int:
         from mihomehub.core.service import MijiaService
         from mihomehub.ui.main_window import MainWindow
         from mihomehub.ui.theme_service import apply_theme
-        from mihomehub.ui.volume_slider import VolumeSlider
+        from mihomehub.ui.voice_fab import VoiceFab
 
         application = QApplication.instance() or QApplication([])
         from PySide6.QtNetwork import QNetworkInformation
@@ -152,14 +152,17 @@ def check_package(report_path: str) -> int:
         report['checks'].append('qtawesome-font')
         for theme in ['light', 'dark']:
             apply_theme(theme, '#2563eb')
-            slider = VolumeSlider()
-            slider.resize(320, 42)
-            slider.setValue(60)
+            from PySide6.QtWidgets import QWidget
+            host = QWidget()
+            host.resize(520, 240)
+            assistant = VoiceFab(host)
+            assistant.show()
+            host.show()
             application.processEvents()
-            if slider.grab().isNull():
+            if assistant.grab().isNull():
                 raise RuntimeError('Widget rendering failed: ' + theme)
-            slider.close()
-            slider.deleteLater()
+            host.close()
+            host.deleteLater()
         report['checks'].append('light-dark-widget-rendering')
         from types import SimpleNamespace
         from mihomehub.core.models import DeviceInfo

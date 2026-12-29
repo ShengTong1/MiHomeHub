@@ -11,16 +11,6 @@ MESSAGES = {
 }
 
 
-def speaker_hint(devices) -> str:
-    from .models import is_speaker
-    speakers = [device for device in devices if is_speaker(device)]
-    if not speakers:
-        return '当前你还没有添加任何智能音箱'
-    if any(device.online for device in speakers):
-        return ''
-    return '智能音箱状态未知' if any(d.online is None for d in speakers) else '智能音箱当前离线'
-
-
 class NetworkMonitor(QObject):
     changed = Signal(bool)
 

@@ -675,7 +675,7 @@ QFrame#toastCard {
     border-radius: 10px;
 }
 
-/* ---------- 小爱语音悬浮球 ---------- */
+/* ---------- 本地助手悬浮球 ---------- */
 
 QPushButton#voiceBall {
     background: $THEME;

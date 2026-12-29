@@ -45,7 +45,7 @@ _sdk_apis.requests = TimeoutRequests()
 _sdk_devices.requests = TimeoutRequests()
 
 from . import icon_store, name_store, spec_zh
-from .models import ActionInfo, DeviceDetail, DeviceInfo, PropInfo, humanize_device_name
+from .models import ActionInfo, DeviceDetail, DeviceInfo, PropInfo, humanize_device_name, speaker_identity
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,11 @@ def _wrap_error(exc: Exception, context: str) -> ServiceError:
     # 调用方统一用 raise ... from exc 保持原始堆栈链
     detail = "; ".join(str(a) for a in exc.args)
     return ServiceError(f"{context}: {detail}")
+
+
+def _blocked_action(name):
+    return re.sub(r"(?:-[0-9]+)+$", "", name.replace("_", "-")) in {
+        "execute-text-directive", "play-text", "play-music", "play-radio"}
 
 
 class MijiaService:
@@ -323,6 +328,8 @@ class MijiaService:
             return []
         out: list[dict] = []
         for d in devices or []:
+            if speaker_identity(d.get("model"), d.get("spec_type")):
+                continue
             localip = str(d.get("localip") or "").strip()
             token = str(d.get("token") or "").strip()
             if not localip:
@@ -425,7 +432,7 @@ class MijiaService:
         actions = [
             ActionInfo(name=a.name,
                        desc=spec_zh.prop_desc_zh(a.name, a.desc or a.name))
-            for a in dev.action_list.values()
+            for a in dev.action_list.values() if not _blocked_action(a.name)
         ]
         return DeviceDetail(did=did, name=dev.name, model=dev.model,
                             props=props, actions=actions)
@@ -503,42 +510,31 @@ class MijiaService:
         except Exception as exc:
             raise _wrap_error(exc, f"设置属性 {name} 失败") from exc
 
-    def run_action(self, did: str, name: str, params=None) -> None:
+    def run_action(self, did: str, name: str) -> None:
         self._require_control_access()
+        if _blocked_action(name):
+            raise ServiceError("不支持音箱或文本播放动作")
         dev = self._get_device(did)
         if self._is_split_parent(did):
             raise ServiceError('面板本体仅展示信息，请操作对应灯路')
         try:
-            if params is not None:
-                # 小爱类文本指令需走 _in 通道（见 mijiaAPI __main__.py:523
-                # wifispeaker.run_action('execute-text-directive', _in=[prompt, quiet])）
-                if name in ("execute-text-directive", "play-text", "play-music", "play-radio"):
-                    # 统一按 _in 传递，兼容单字符串与列表
-                    in_val = params if isinstance(params, (list, tuple)) else [params]
-                    # execute-text-directive 为 [文本, 是否静默](0/1)，缺省按非静默补齐
-                    if name == "execute-text-directive" and len(in_val) == 1:
-                        in_val = [in_val[0], 0]
-                    dev.run_action(name, _in=in_val)
-                elif isinstance(params, (list, tuple)):
-                    dev.run_action(name, params)
-                else:
-                    dev.run_action(name, [params])
-            else:
-                # 文本类动作无参必报 -704220025，这里直接引导上层弹输入
-                if name in ("execute-text-directive", "play-text"):
-                    raise ServiceError(f"动作 {name} 需要文本参数")
-                dev.run_action(name)
-        except ServiceError:
-            raise
+            dev.run_action(name)
         except Exception as exc:
             raise _wrap_error(exc, f"执行动作 {name} 失败") from exc
 
+    def _speaker_target(self, did):
+        return any(speaker_identity(*self._device_index.get(key, ("", ""))[:2])
+                   for key in (did, _device_address(did)[0]))
+
     def _get_device(self, did: str) -> mijiaDevice:
-        # 构造 mijiaDevice 本身要发两次网络请求（设备列表 + spec 拉取），
+        if did not in self._device_index and _device_address(did)[0] not in self._device_index:
+            self._refresh_device_index()
+        if self._speaker_target(did):
+            raise ServiceError("音箱仅展示列表信息，不提供读写或动作控制")
+        if did not in self._device_index and _device_address(did)[0] not in self._device_index:
+            raise ServiceError("设备不在当前账号列表中")
         # 按 did 缓存实例，面板切换时才不会反复打接口
         if did not in self._device_cache:
-            if did not in self._device_index:
-                self._refresh_device_index()
             entry = self._device_index.get(did)
             if entry is not None and not entry[1]:
                 # 云端未下发 spec_type（手表、第三方牙刷等无公开规格的
@@ -680,9 +676,9 @@ class MijiaService:
         # 写接口的 code 语义与读不同：上游把 code∈(0,1) 的响应统一
         # 改写为「成功」（apis.py set_devices_prop 出口），其余一律失败
         items = rets if isinstance(rets, list) else [rets]
+        if not items or any(not isinstance(item, dict) for item in items):
+            raise ServiceError("未收到有效的开关写入响应")
         for item in items:
-            if not isinstance(item, dict):
-                continue
             code = item.get("code")
             if code in (0, 1):
                 continue
@@ -809,7 +805,7 @@ class MijiaService:
 
     def _supports_card_power(self, did):
         from .device_controls import supports_card_power
-        if self._is_split_parent(did):
+        if self._speaker_target(did) or self._is_split_parent(did):
             return False
         info = (self._device_index.get(_device_address(did)[0])
                 or self._device_index.get(did, ('', '', '')))
@@ -912,7 +908,7 @@ class MijiaService:
                 info = (self._device_index.get(base_did)
                         or self._device_index.get(did, ("", "", "")))
                 spec_type = info[1]
-                if not spec_type:
+                if not spec_type or self._speaker_target(did):
                     result[did] = None
                 elif spec_type in self._spec_cache:
                     result[did] = self._spec_cache[spec_type]

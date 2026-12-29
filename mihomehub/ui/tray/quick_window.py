@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MiHome-Windows: 米家设备的 Windows 桌面控制端
 # Copyright (C) 2026 MiHome-Windows contributors
-"""托盘左键快捷窗口：设备/场景行、音频栏、小爱语音条。"""
+"""托盘左键快捷窗口：设备/场景行、本地指令条。"""
 
 from mihomehub.core.device_controls import presence_label
 from PySide6.QtCore import (
@@ -34,14 +34,13 @@ import qtawesome as qta
 
 from mihomehub.core import settings_store, tray_store
 from mihomehub.core.jobs import JobExecutor
-from mihomehub.core.models import DeviceInfo, is_speaker
+from mihomehub.core.models import DeviceInfo
 from mihomehub.core.device_controls import device_title, device_subtitle, has_device_details, supports_card_power, tray_eligible, is_camera as is_camera_device, is_light
 from mihomehub.ui.camera_play_button import CameraPlayButton
 from mihomehub.core.service import MijiaService
 from mihomehub.ui.power_button import PowerButton
 from mihomehub.ui.si_theme import SiColors
 from mihomehub.ui.toast import Toast
-from mihomehub.ui.tray.audio_bar import _TrayAudioBar
 from mihomehub.ui.typewriter import TypewriterPlaceholder
 
 _SHADOW_PAD = 6
@@ -73,7 +72,7 @@ class TrayQuickWindow(QDialog):
 
     power_changed = Signal(str, object)
     manage_requested = Signal()
-    speaker_changed = Signal()
+    voice_submitted = Signal(str, object)
     open_device_requested = Signal(str)  # did
     remove_tray_item_requested = Signal(str, str)  # kind, id
 
@@ -87,12 +86,6 @@ class TrayQuickWindow(QDialog):
         self._power_transport = power_transport or build_default_transport(service)
         self._devices: list[DeviceInfo] = []
         self._all_tray_devices: list[DeviceInfo] = []
-        # 音箱池：与卡片列表分开。音频栏/语音栏代表「输出音箱」这一全局
-        # 偏好（settings_store.get_default_speaker_did），不属于某个家庭的
-        # 卡片集合。若跟着 _devices 一起被家庭过滤，切到没有音箱的家庭时
-        # 两条栏会一起隐藏、面板高度骤减 139px，布局重排，用户看到的就是
-        # 「切换家庭，整条快捷栏跳一下」。这里独立保存全部设备。
-        self._all_devices: list[DeviceInfo] = []
         self._filter_home: str | None = None
         self._access_state = 'ready'
         self._known_power: dict[str, bool | None] = {}
@@ -136,6 +129,7 @@ class TrayQuickWindow(QDialog):
         header.addStretch(1)
         # 家庭筛选：仅一个家庭时隐藏，多家庭时点开选择
         self._home_btn = QPushButton("全部家庭")
+        self._home_btn.setAutoDefault(False)
         self._home_btn.setCursor(Qt.PointingHandCursor)
         self._home_btn.setFixedHeight(20)
         self._home_btn.setFocusPolicy(Qt.NoFocus)
@@ -217,19 +211,10 @@ class TrayQuickWindow(QDialog):
         # 空状态提示放进滚动区内部，而不是与滚动区互斥显隐：
         # 此前 _scroll.hide() 会把固定 310px 的列表空间整个收回，
         # stretch=1 的伸展空间转给空状态标签，把「快捷控制」行和
-        # 下面的音频栏/语音栏整体推下去——用户看到的就是切换家庭后
+        # 下面的语音栏整体推下去——用户看到的就是切换家庭后
         # 内容整体下移（窗口几何冻结拦不住内部布局重排）。
         # 滚动区改为常驻占位后，空间分配恒定，切换家庭只有内容变化。
         self._list_lay.addWidget(self._empty, stretch=1)
-        self._speaker_hint = QLabel()
-        self._speaker_hint.setFont(QFont('Microsoft YaHei UI', 9))
-        self._speaker_hint.setWordWrap(True)
-        self._speaker_hint.setAlignment(Qt.AlignCenter)
-        self._speaker_hint.setStyleSheet(f'color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 9pt;')
-        self._speaker_hint.hide()
-        lay.addWidget(self._speaker_hint)
-
-        # 底部小爱输入条：有小爱音箱才显示，复用主页悬浮球同款交互
         self._voice_frame = QFrame()
         self._voice_frame.setObjectName("voiceInputBar")
         self._voice_frame.setFixedHeight(36)
@@ -247,7 +232,7 @@ class TrayQuickWindow(QDialog):
         send_btn.setFixedSize(28, 28)
         send_btn.setIcon(qta.icon('mdi.keyboard-outline', color=SiColors.ON_THEME_TEXT))
         send_btn.setIconSize(QSize(24, 24))
-        send_btn.setAccessibleName("发送小爱指令")
+        send_btn.setAccessibleName("执行本地指令")
         send_btn.setCursor(Qt.PointingHandCursor)
         send_btn.setAutoDefault(False)
         send_btn.setStyleSheet(
@@ -258,15 +243,11 @@ class TrayQuickWindow(QDialog):
         voice_lay.addWidget(send_btn)
         self._voice_frame.hide()
         # 占位打字机与主页悬浮球共用同一实现：常量、节奏、停留
-        self._hint_full = "对小爱输入“打开卧室灯”，回车执行"
+        self._hint_full = "本地助手 · 输入“关闭显示器挂灯”"
         self._typewriter = TypewriterPlaceholder(self._voice_edit, self._hint_full)
 
         # 底部输入框：占满宽度
         lay.addWidget(self._voice_frame)
-
-        # 音箱音频控制栏：不放在设备卡片内，顶部单独界面
-        self._audio_bar = _TrayAudioBar(service, jobs, self)
-        self._audio_bar.speaker_requested.connect(self._show_speaker_menu)
 
         self._panel = QFrame(self)
         self._panel.setObjectName("trayUnifiedPanel")
@@ -275,15 +256,6 @@ class TrayQuickWindow(QDialog):
         # Paint the window shadow ourselves. A graphics effect on this whole
         # live subtree caches its children and can retain the light scrim when
         # pages switch in a Windows translucent tool window.
-        self._separator = QFrame()
-        self._separator.setFixedHeight(1)
-        self._separator.setStyleSheet("background: transparent; border: none;")
-        self._separator.hide()
-        divider_row = QHBoxLayout()
-        divider_row.setContentsMargins(14, 0, 14, 0)
-        divider_row.addStretch(3)
-        divider_row.addWidget(self._separator, 14)
-        divider_row.addStretch(3)
         self._overview_page = QWidget(self._panel)
         self._overview_page.setAttribute(Qt.WA_TranslucentBackground)
         self._page_stack = QStackedLayout(self._panel)
@@ -292,8 +264,6 @@ class TrayQuickWindow(QDialog):
         self._outer_lay = QVBoxLayout(self._overview_page)
         self._outer_lay.setContentsMargins(0, 0, 0, 0)
         self._outer_lay.setSpacing(0)
-        self._outer_lay.addWidget(self._audio_bar)
-        self._outer_lay.addLayout(divider_row)
         self._outer_lay.addWidget(self._root)
         window_lay = QVBoxLayout(self)
         window_lay.setContentsMargins(_SHADOW_PAD, _SHADOW_PAD, _SHADOW_PAD, _SHADOW_PAD)
@@ -316,18 +286,14 @@ class TrayQuickWindow(QDialog):
         self._drag_start_global = None
         self._drag_start_pos = None
         self._dragging = False
-        self._audio_drag_handle = self._make_drag_handle(self._audio_bar)
-        self._audio_bar._drag_header.layout().addSpacing(16)
         self._quick_drag_handle = self._make_drag_handle(self._drag_header)
         header.insertWidget(2, self._quick_drag_handle)
         self._drag_surfaces = (self._drag_header, self._drag_title,
-                               self._audio_bar._drag_header,
-                               self._audio_drag_handle, self._quick_drag_handle)
+                               self._quick_drag_handle,)
         for surface in self._drag_surfaces:
             surface.setCursor(Qt.ArrowCursor)
             surface.installEventFilter(self)
-        # Include the padding above the audio header: it is the visual top bar.
-        for surface in (self, self._panel, self._audio_bar):
+        for surface in (self, self._panel):
             surface.installEventFilter(self)
 
     def _make_drag_handle(self, parent):
@@ -407,10 +373,6 @@ class TrayQuickWindow(QDialog):
 
     def _set_home_filter(self, home: str | None) -> None:
         # 过滤只应改变列表内容：整个面板的位置/高度必须冻结。
-        # 此前虽然跳过了本方法末尾的 _sync_tray_height，但 _update_audio_bar /
-        # _update_voice_bar 内部仍会调用它；高度一变（音箱栏显示/隐藏）就会
-        # 保持底边贴托盘、把顶边往下推 —— 用户看到的就是「切换家庭，快捷
-        # 控制栏整体向下移动」。这里用抑制标志彻底挡掉重叠的高度重算。
         was_open = bool(self.isVisible() or getattr(self, "_tray_visible", False))
         frozen = self.geometry()
         self._filter_home = home
@@ -420,7 +382,6 @@ class TrayQuickWindow(QDialog):
         try:
             self._refresh_home_menu()
             self._rebuild()
-            self._update_audio_bar()
             self._update_voice_bar()
         finally:
             self._suppress_height_sync = False
@@ -433,7 +394,6 @@ class TrayQuickWindow(QDialog):
 
     def set_devices(self, devices: list[DeviceInfo], known_power: dict[str, bool | None]) -> None:
         """由主窗口在设备列表刷新后调用，传入全量设备与开关记忆。"""
-        self._all_devices = list(devices)
         self._all_tray_devices = [d for d in devices if tray_eligible(d)]
         self._refresh_home_menu()
         self._devices = [d for d in self._all_tray_devices
@@ -444,18 +404,17 @@ class TrayQuickWindow(QDialog):
         self._known_power = dict(known_power)
         self._tray_dids = tray_store.load()
         self._tray_order = tray_store.load_order()
-        self._update_audio_bar()
         self._update_voice_bar()
         if self.isVisible():
             self._rebuild()
-            # 不再 adjustSize——它会按 sizeHint 漏算语音条/音频栏，导致窗口逐次缩短
 
     def set_access_state(self, state):
         self._access_state = state
+        if state != 'ready':
+            self._voice_edit.clear()
         if state != 'ready' and self._light_control is not None:
             self._light_control.reject()
         self._drag_header.setVisible(state == 'ready')
-        self._update_audio_bar()
         self._update_voice_bar()
         self._rebuild()
 
@@ -490,15 +449,10 @@ class TrayQuickWindow(QDialog):
             show_status=board_store.get_show_status())
 
     def _update_voice_bar(self) -> None:
-        from mihomehub.core.availability import speaker_hint
         ready = self._access_state == 'ready'
-        has_speaker = ready and any(is_speaker(d) and d.online for d in self._all_devices)
-        hint = speaker_hint(self._all_devices) if ready else ''
-        self._speaker_hint.setText(hint)
-        self._speaker_hint.setVisible(bool(hint))
         was_visible = self._voice_frame.isVisible()
-        self._voice_frame.setVisible(has_speaker)
-        if has_speaker and self.isVisible():
+        self._voice_frame.setVisible(ready)
+        if ready and self.isVisible():
             # 仅在由隐藏变显示或尚未启动时才开跑，避免轮询 set_devices 每 5s 重置打字
             if not was_visible or not self._typewriter.is_active():
                 # 若正处于 1.8s 停留期（timer 已停但占位为全句），不打断
@@ -508,92 +462,26 @@ class TrayQuickWindow(QDialog):
             self._typewriter.stop(clear=True)
         self._sync_tray_height()
 
-    def _pick_speaker(self) -> DeviceInfo | None:
-        """输出音箱：设置的默认音箱（在线时）优先，否则第一个在线音箱。"""
-        if self._access_state != 'ready':
-            return None
-        pref = settings_store.get_default_speaker_did()
-        if pref:
-            for d in self._all_devices:
-                if d.did == pref and is_speaker(d) and d.online:
-                    return d
-        return next((d for d in self._all_devices if is_speaker(d) and d.online), None)
-
-    def _update_audio_bar(self) -> None:
-        # 有在线小爱音箱时显示音频控制栏；无则隐藏
-        speaker = self._pick_speaker()
-        if speaker is not None:
-            self._audio_bar.set_speaker(speaker.did, speaker.name)
-        else:
-            self._audio_bar.set_speaker(None)
-        self._quick_drag_handle.setVisible(speaker is None)
-        self._sync_tray_height()
-
-    def _show_speaker_menu(self) -> None:
-        menu = QMenu(self)
-        menu.setWindowFlag(Qt.FramelessWindowHint, True)
-        menu.setWindowFlag(Qt.NoDropShadowWindowHint, True)
-        menu.setAttribute(Qt.WA_TranslucentBackground, True)
-        menu.setFont(QFont("Microsoft YaHei UI", 10))
-        menu.setMinimumWidth(180)
-        menu.setStyleSheet(
-            f"QMenu {{ background: {SiColors.CARD}; border: 1px solid {SiColors.LINE};"
-            " border-radius: 10px; padding: 6px; font-size: 10pt; }"
-            f"QMenu::item {{ color: {SiColors.TEXT_PRIMARY}; padding: 8px 16px 8px 10px; border-radius: 6px; }}"
-            f"QMenu::item:selected {{ background: {SiColors.BTN_HOVER}; }}"
-            f"QMenu::item:disabled {{ color: {SiColors.TEXT_DISABLED}; }}")
-        pref = settings_store.get_default_speaker_did()
-        options = [("", "自动（第一个在线音箱）", True)]
-        speakers = sorted((d for d in self._all_devices if is_speaker(d)),
-                          key=lambda d: (not d.online, d.name, d.did))
-        options.extend((d.did, f"{d.name}（{d.room_name}）" + (f" · {presence_label(d.online)}" if not d.online else ""),
-                        d.online) for d in speakers)
-        for did, label, online in options:
-            action = menu.addAction(label)
-            action.setFont(menu.font())
-            action.setEnabled(bool(online))
-            if did == pref:
-                action.setIcon(qta.icon('mdi.check', color=SiColors.THEME_DIM))
-            action.triggered.connect(lambda _, value=did: self._select_speaker(value))
-        button = self._audio_bar._speaker_btn
-        self._leave_timer.stop()
-        menu.exec(button.mapToGlobal(button.rect().bottomLeft()) + QPoint(0, 6))
-        menu.deleteLater()
-        if not self.underMouse():
-            self._leave_timer.start()
-
-    def _select_speaker(self, did: str) -> None:
-        if did and not any(d.did == did and is_speaker(d) and d.online for d in self._all_devices):
-            return
-        settings_store.set_default_speaker_did(did)
-        self._update_audio_bar()
-        self.speaker_changed.emit()
-
     def _sync_tray_height(self) -> None:
         # 切换家庭/房间等交互期间冻结高度，避免面板跳动（见 _set_home_filter）
         if getattr(self, "_suppress_height_sync", False):
             return
         if self._light_control is not None:
             return
-        # 确定性计算窗口高度，不依赖 adjustSize（隐藏态会漏算语音条/音频栏）：
+        # 确定性计算窗口高度，不依赖 adjustSize（隐藏态会漏算语音条）：
         # 由各固定子控件高度累加，显隐结果一致，呼出前即可得到正确尺寸避免闪烁；
-        # 已显示时外扩并保持底部贴边，避免语音/音频栏显隐挤压卡片
+        # 已显示时外扩并保持底部贴边，避免语音显隐挤压卡片
         if self._access_state != 'ready':
             self.setMinimumHeight(140 + 2 * _SHADOW_PAD)
             self.resize(self.width(), 140 + 2 * _SHADOW_PAD)
             return
         self.setMinimumHeight(280 + 2 * _SHADOW_PAD)
-        self._separator.setVisible(not self._audio_bar.isHidden())
-        self._root.layout().setContentsMargins(12, 4 if not self._audio_bar.isHidden() else 8, 12, 10)
-        audio_h = 0
-        if not self._audio_bar.isHidden():
-            ah = self._audio_bar.sizeHint().height()
-            audio_h = (ah if ah > 0 else 96) + 1  # 外层 spacing
+        self._root.layout().setContentsMargins(12, 8, 12, 10)
         voice_h = 36 + 8 if not self._voice_frame.isHidden() else 0  # 36 + 间距10
         # 根面板：标题 + 固定列表区域 + 内容边距和间距
         root_margins = self._root.layout().contentsMargins()
         root_h = 26 + _LIST_HEIGHT + root_margins.top() + root_margins.bottom() + 16
-        h = audio_h + root_h + voice_h + (36 if not self._speaker_hint.isHidden() else 0) + 2 * _SHADOW_PAD
+        h = root_h + voice_h + 2 * _SHADOW_PAD
         from PySide6.QtGui import QGuiApplication
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
@@ -605,7 +493,7 @@ class TrayQuickWindow(QDialog):
         if self._tray_visible:
             self.resize(self.width(), h)
             geo = self.geometry()
-            # 顶边固定：内容增减（音箱离线等）不再把整个面板推上推下。
+            # 顶边固定：内容增减不再把整个面板推上推下。
             # 仅当底部越过屏幕工作区时才向上让位。
             #
             # 让位基准必须与 _popup_position / _clamp_position 用同一个
@@ -628,49 +516,26 @@ class TrayQuickWindow(QDialog):
         text = self._voice_edit.text().strip()
         if not text:
             return
-        speaker = self._pick_speaker()
-        if speaker is None:
-            return
-        # 设置的默认音箱不在线/不在列表 → 已回退：提示里说明，并把
-        # 设置回退为「自动」（否则偏好一直指向离线设备，每次都要回退）
-        pref = settings_store.get_default_speaker_did()
-        fallback_note = ""
-        if pref and pref != speaker.did:
-            fallback_note = f"（首选音箱离线，已由「{speaker.name}」代答）"
-            settings_store.set_default_speaker_did("")
-        self._voice_edit.clear()
-        self._jobs.submit(
-            lambda: self._service.run_action(speaker.did, "execute-text-directive", [text]),
-            on_success=lambda _, note=fallback_note, did=speaker.did: self._on_voice_success(text, note, did),
-            on_error=lambda e: self._on_voice_error(e),
-        )
+        if self._access_state == 'ready':
+            self._voice_edit.clear()
+            self.voice_submitted.emit(text, self._filter_home)
 
-    def _on_voice_success(self, text: str, fallback_note: str = "", did: str = "") -> None:
-        # 主题切换会整窗 deleteLater 重建；旧窗口在途命令的回调先校验存活
-        if not shiboken6.isValid(self):
+    def keyPressEvent(self, event):
+        # QLineEdit 发出 returnPressed 后会继续冒泡。禁止 QDialog 再点击默认设备按钮。
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            event.accept()
             return
-        self._audio_bar.refresh_after_command(did)
-        from mihomehub.ui.toast import Toast
-        Toast.info(self, f"已告诉小爱同学：{text}{fallback_note}", 3000)
-
-    def _on_voice_error(self, err: Exception) -> None:
-        if not shiboken6.isValid(self):
-            return
-        from mihomehub.ui.toast import Toast
-        Toast.info(self, f"执行失败：{err}", 4000)
+        super().keyPressEvent(event)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if obj is getattr(self, '_audio_bar', None) and event.type() == QEvent.Resize:
-            # Include the panel's 1px inset: visible top/right gaps are both 12px.
-            self._audio_drag_handle.move(self._audio_bar.width() - 27, 11)
         drag_surface = obj in getattr(self, '_drag_surfaces', (
             getattr(self, '_drag_header', None), getattr(self, '_drag_title', None)))
         if self._light_control is not None:
             drag_surface = obj in (self._light_control._header, self._light_control._title,
                                    self._light_control._power_text)
-        if self._light_control is None and obj in (self, getattr(self, '_panel', None), getattr(self, '_audio_bar', None)) and event.type() in (
+        if self._light_control is None and obj in (self, getattr(self, '_panel', None)) and event.type() in (
                 QEvent.MouseButtonPress, QEvent.MouseMove, QEvent.MouseButtonRelease):
-            header = (self._audio_bar._drag_header if not self._audio_bar.isHidden() else self._drag_header)
+            header = self._drag_header
             bottom = header.mapTo(self, QPoint(0, header.height())).y()
             y = self.mapFromGlobal(event.globalPosition().toPoint()).y()
             drag_surface = self._drag_start_global is not None or _SHADOW_PAD <= y <= bottom
@@ -1056,6 +921,7 @@ class TrayQuickWindow(QDialog):
         btn = None
         if known is not None:
             btn = PowerButton(28, icon_size=22)
+            btn.setAutoDefault(False)
             btn.set_state(known)
             btn.set_online(dev.online)
             btn.setEnabled(bool(dev.online))
@@ -1149,8 +1015,7 @@ class TrayQuickWindow(QDialog):
         self._tray_dids = tray_store.load()
         self._tray_order = tray_store.load_order()
         self._rebuild()
-        # 顶部音频栏与语音输入条显隐需在计算弹出位置前确定，以便窗口高度正确
-        self._update_audio_bar()
+        # 本地指令条显隐需在计算弹出位置前确定，以便窗口高度正确
         self._update_voice_bar()
         # 先显示并同步高度，再计算弹出位置，避免首帧用未校正高度导致压住任务栏
         self._show_immediately()

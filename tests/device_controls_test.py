@@ -315,10 +315,10 @@ class DeviceControlsTest(unittest.TestCase):
         self.assertEqual(pane.grab().toImage(), before)
         quick._cols_btn.setDown(True)
         quick._cols_btn.update()
-        quick._audio_bar._btn_play.update()
+        quick._voice_edit.update()
         self.app.processEvents()
         self.assertEqual(pane.grab().toImage(), before)
-        for widget in (quick._cols_btn, quick._audio_bar._btn_play):
+        for widget in (quick._cols_btn, quick._voice_edit):
             QTest.mouseMove(pane, widget.mapTo(pane, widget.rect().center()))
             self.app.processEvents()
             self.assertFalse(widget.underMouse())
@@ -371,7 +371,7 @@ class DeviceControlsTest(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(dialog.geometry(), initial)
 
-    def test_overlay_isolated_with_real_theme_audio_and_rebuilt_cards(self):
+    def test_overlay_isolated_with_real_theme_input_and_rebuilt_cards(self):
         from mihomehub.ui.si_theme import build_qss, current_theme, set_theme
         previous_theme, previous_qss = current_theme(), self.app.styleSheet()
         speaker = DeviceInfo('local-speaker', '测试音箱', 'xiaomi.wifispeaker.test',
@@ -389,9 +389,9 @@ class DeviceControlsTest(unittest.TestCase):
                 self.app.processEvents()
                 while self.jobs.pending:
                     self.jobs.finish()
-                old_play = quick._audio_bar._btn_play
-                old_point = old_play.mapTo(quick._overview_page, old_play.rect().center())
-                self.assertTrue(old_play.isVisible())
+                old_edit = quick._voice_edit
+                old_point = old_edit.mapTo(quick._overview_page, old_edit.rect().center())
+                self.assertTrue(old_edit.isVisible())
                 quick.show_light_controls(self.service.device)
                 while self.jobs.pending:
                     self.jobs.finish()
@@ -401,14 +401,14 @@ class DeviceControlsTest(unittest.TestCase):
                 for _ in range(3):
                     quick.set_devices(devices, {self.service.device.did: False})
                     QTest.mouseMove(pane, old_point)
-                    old_play.update()
+                    old_edit.update()
                     self.app.processEvents()
-                    self.assertFalse(old_play.isVisible())
-                    self.assertFalse(old_play.underMouse())
+                    self.assertFalse(old_edit.isVisible())
+                    self.assertFalse(old_edit.underMouse())
                     self.assertEqual(pane.grab().toImage(), before)
                 pane.reject()
                 self.app.processEvents()
-                self.assertTrue(old_play.isVisible())
+                self.assertTrue(old_edit.isVisible())
                 self.assertTrue(quick._overview_page.updatesEnabled())
                 self.assertIs(quick._overview_page.parentWidget(), quick._panel)
                 quick.hide()

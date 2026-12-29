@@ -72,17 +72,16 @@ class TrayPositionTest(unittest.TestCase):
         self.mouse(QEvent.MouseButtonRelease, start, Qt.LeftButton, Qt.NoButton)
         self.assertIsNone(settings_store.get_tray_position())
 
-    def test_audio_top_padding_and_move_icon_are_drag_handles(self):
+    def test_panel_top_padding_and_move_icon_are_drag_handles(self):
         q = self.quick
-        q._audio_bar.set_speaker('test-speaker', '测试音箱')
         q.show()
         self.app.processEvents()
-        self.assertFalse(q._audio_drag_handle.pixmap().isNull())
+        self.assertFalse(q._quick_drag_handle.pixmap().isNull())
         screen = SimpleNamespace(name=lambda: 'test-screen', availableGeometry=lambda: QRect(0, 0, 2000, 1400))
         with patch.object(QGuiApplication, 'screenAt', return_value=screen):
-            for surface, local in ((q._audio_bar, QPoint(30, 3)),
-                                   (q._audio_bar._drag_header, QPoint(230, 5)),
-                                   (q._audio_drag_handle, QPoint(8, 8))):
+            for surface, local in ((q._panel, QPoint(30, 3)),
+                                   (q._drag_header, QPoint(230, 5)),
+                                   (q._quick_drag_handle, QPoint(8, 8))):
                 with self.subTest(surface=surface):
                     q.move(80, 80)
                     start = surface.mapToGlobal(local)
@@ -91,19 +90,6 @@ class TrayPositionTest(unittest.TestCase):
                     self.mouse(QEvent.MouseButtonRelease, start + QPoint(50, 40), Qt.LeftButton, Qt.NoButton, surface)
                     self.assertEqual(q.pos(), QPoint(130, 120))
                     self.assertFalse(q._dragging)
-
-    def test_speaker_button_still_opens_selection_without_dragging(self):
-        q = self.quick
-        q._audio_bar.set_speaker('test-speaker', '测试音箱')
-        q.show()
-        callback = Mock()
-        q._audio_bar.speaker_requested.disconnect()
-        q._audio_bar.speaker_requested.connect(callback)
-        original = q.pos()
-        QTest.mouseClick(q._audio_bar._speaker_btn, Qt.LeftButton)
-        callback.assert_called_once()
-        self.assertEqual(q.pos(), original)
-        self.assertIsNone(settings_store.get_tray_position())
 
     def test_missing_monitor_and_changed_work_area_clamp_to_visible_screen(self):
         q = self.quick

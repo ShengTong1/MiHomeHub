@@ -50,7 +50,7 @@ class Toast(QFrame):
         QTimer.singleShot(duration_ms, self._fade_out)
 
     def _position(self):
-        # 统一以顶层窗口为定位基准：调用方可能把子控件（如托盘音量条）
+        # 统一以顶层窗口为定位基准：调用方可能把子控件（如托盘输入条）
         # 当 parent 传入，若以子控件宽高定位会覆盖设备列表或溢出弹窗
         host = self.window()
         if host is None or not shiboken6.isValid(host):
@@ -73,6 +73,8 @@ class Toast(QFrame):
         x = max(16, host.width() - self.width() - 20)
         from mihomehub.ui.voice_fab import BOTTOM_RESERVED_HEIGHT
         bottom = BOTTOM_RESERVED_HEIGHT if hasattr(host, '_voice_fab') else 0
+        if hasattr(host, "_voice_frame") and host._voice_frame.isVisible():
+            bottom = host.height() - host._voice_frame.mapTo(host, QPoint()).y()
         y = max(16, host.height() - bottom - self.height() - 16)
         if beside_fab:
             x = max(16, point.x() - 14 - self.width())

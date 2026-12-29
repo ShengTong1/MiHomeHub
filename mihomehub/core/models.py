@@ -138,10 +138,10 @@ class DeviceDetail:
     actions: list[ActionInfo]
 
 
-def is_speaker(device: DeviceInfo) -> bool:
-    """小爱音箱判定：音频控制栏、语音入口共用同一标准。
+def speaker_identity(model: str, spec_type: str) -> bool:
+    """按不可编辑的型号和设备类型隔离音箱，包括第三方与分路设备。"""
+    return "speaker" in (model or "").lower() or "speaker" in (spec_type or "").lower()
 
-    用包含匹配而非限定 xiaomi 前缀，第三方音箱（模型含
-    wifispeaker）同样具备音量/静音与文本指令能力。
-    """
-    return "wifispeaker" in device.model
+
+def is_speaker(device: DeviceInfo) -> bool:
+    return speaker_identity(getattr(device, "model", ""), getattr(device, "spec_type", ""))

@@ -51,7 +51,9 @@ class FooterAccountTest(unittest.TestCase):
                 tray_a = {'version': 1, 'devices': ['device-a'], 'scenes': [{'scene_id':'scene-a'}]}
                 (root/'tray.json').write_text(json.dumps(tray_a))
                 settings_store.set_theme_color('blue')
-                settings_store.set_default_speaker_did('speaker-a')
+                raw = settings_store._read_raw()
+                raw["default_speaker_did"] = "speaker-a"
+                settings_store._write_raw(raw)
                 account_store.activate('account-a')
                 (root/'devices_cache.json').write_text('{}')
                 account_store.deactivate()
@@ -62,7 +64,7 @@ class FooterAccountTest(unittest.TestCase):
                 account_store.deactivate()
                 account_store.activate('account-a')
                 self.assertEqual(json.loads((root/'tray.json').read_text()), tray_a)
-                self.assertEqual(settings_store.get_default_speaker_did(), 'speaker-a')
+                self.assertNotIn("default_speaker_did", settings_store._read_raw())
                 self.assertEqual(settings_store.get_theme_color(), 'blue')
 
     def test_logout_only_removes_test_auth_and_clears_session_caches(self):

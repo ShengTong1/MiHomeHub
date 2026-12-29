@@ -62,7 +62,7 @@ class AboutDialog(OverlayDialog):
         self._intro_label = QLabel(
             "米家设备的 Windows 桌面控制端：扫码登录米家账号后，"
             "在本地窗口中查看与控制家里全部米家设备——设备卡片快速开关、"
-            "详情工作台、系统托盘快捷控制、小爱语音指令与深浅色主题。")
+            "详情工作台、系统托盘快捷控制、本地文字指令与深浅色主题。")
         self._intro_label.setWordWrap(True)
         lay.addWidget(self._intro_label)
         lay.addSpacing(16)

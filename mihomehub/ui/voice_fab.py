@@ -1,13 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MiHome-Windows: 米家设备的 Windows 桌面控制端
 # Copyright (C) 2026 MiHome-Windows contributors
-"""右下角小爱语音悬浮球：点开后内联输入自然语言指令。
-
-悬浮球常驻主窗口右下角，点击向按钮左侧展开内联输入面板（子控件
-实现，不弹独立窗口）；回车把文本交给小爱音箱的
-execute-text-directive 动作执行，实现整屋设备的自然语言控制。
-占位提示以打字机节奏逐字播放，引导回车提交的交互。
-"""
+"""本地助手悬浮球。回车后仅向主窗口提交文字。"""
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -39,7 +33,7 @@ _SHADOW_PAD = 22
 BOTTOM_RESERVED_HEIGHT = 40
 
 # 占位提示全文（打字节奏与停留时长在 typewriter 模块统一定义）
-_HINT_FULL = "对小爱同学下指令，如“打开卧室灯”，回车执行"
+_HINT_FULL = "本地助手 · 输入“关闭显示器挂灯”，回车执行"
 
 
 class VoiceFab(QWidget):
@@ -82,7 +76,7 @@ class VoiceFab(QWidget):
         self._ball = QPushButton(self)
         self._ball.setObjectName("voiceBall")
         self._ball.setCursor(Qt.PointingHandCursor)
-        self._ball.setAccessibleName("输入小爱指令")
+        self._ball.setAccessibleName("输入本地设备指令")
         self._ball.setIcon(qta.icon('mdi.keyboard-outline', color=SiColors.ON_THEME_TEXT))
         self._ball.setIconSize(QSize(36, 36))
         self._glow = QGraphicsDropShadowEffect(self._ball)

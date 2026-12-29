@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
 )
 
 from mihomehub.core import board_store, settings_store
-from mihomehub.core.models import is_speaker
 from mihomehub.ui.overlay_dialog import OverlayDialog
 from mihomehub.ui.si_theme import (
     SiColors,
@@ -97,7 +96,6 @@ class SettingsDialog(OverlayDialog):
 
     def __init__(self, parent=None, devices=None):
         super().__init__(parent)
-        self._devices = devices or []
         self.setWindowTitle("设置")
         # 尺寸由 showEvent 按主窗口显隐决定：可见时覆盖主窗口，隐藏时铺满屏幕
         self._header_drag_pos = None
@@ -180,8 +178,6 @@ class SettingsDialog(OverlayDialog):
         # 全部内联样式集中一处：构造与主题切换（retheme）共用
         self._apply_styles()
         self._on_tray_toggled(self._tray_toggle.isChecked())
-        self._apply_voice_fab_state(self._has_speaker)
-        self._apply_speaker_state(self._has_speaker)
         self._apply_autostart_state(self._autostart_supported)
         self._sync_tab_style()
         self._show_tab(_TAB_APPEARANCE, animated=False)
@@ -237,7 +233,7 @@ class SettingsDialog(OverlayDialog):
         return scroll
 
     def _build_appearance_page(self) -> QScrollArea:
-        """主题界面：主题配色、界面缩放比例、小爱悬浮对话按钮。
+        """主题界面：主题配色、界面缩放比例、本地助手悬浮按钮。
 
         每块设置由独立的 _build_*_section 负责建行并把行控件记到 self 上，
         这里只按顺序装配。新增设置项时只加一个 section，不再往一个
@@ -488,11 +484,10 @@ class SettingsDialog(OverlayDialog):
         scale_row.addWidget(self._scale_combo)
 
     def _build_fab_section(self) -> None:
-        """小爱同学悬浮对话按钮。"""
-        self._has_speaker = any(is_speaker(d) and d.online for d in self._devices)
+        """本地助手悬浮按钮。"""
         self._fab_item, self._fab_label, self._fab_desc, fab_row = self._make_item(
-            "小爱同学悬浮对话按钮",
-            "启用位于主界面右下角的小爱同学对话悬浮按钮（需设备里有小爱音箱）")
+            "本地助手悬浮按钮",
+            "在主界面右下角输入文字控制设备，指令在本机解析，无需音箱")
         self._voice_fab_toggle = themed_switch()
         self._voice_fab_toggle.setChecked(settings_store.get_voice_fab_enabled())
         _sync_switch(self._voice_fab_toggle)
@@ -531,7 +526,7 @@ class SettingsDialog(OverlayDialog):
             chip.setChecked(key == current)
 
     def _build_features_page(self) -> QScrollArea:
-        """应用功能：开机自启动、默认指挥的音箱、系统托盘、托盘方式启动、隐藏无功能设备。"""
+        """应用功能：开机自启动、系统托盘、托盘方式启动、隐藏无功能设备。"""
         # ── 开机自启动（写注册表 HKCU Run，默认关闭） ──
         self._autostart_item, self._autostart_label, self._autostart_desc, autostart_row = \
             self._make_item("开机自启动", "")
@@ -549,33 +544,6 @@ class SettingsDialog(OverlayDialog):
         _sync_switch(self._autostart_toggle)
         self._autostart_toggle.setEnabled(self._autostart_supported)
         autostart_row.addWidget(self._autostart_toggle)
-
-        # ── 默认输出音箱（小爱指令发往哪台音箱） ──
-        self._speaker_item, self._speaker_label, self._speaker_desc, speaker_row = self._make_item(
-            "默认指挥的音箱",
-            "小爱语音指令默认发往的音箱；选择「自动」时使用设备列表中第一个在线音箱")
-        # 全部音箱（含离线，离线时运行中自动回退）；在线优先排序
-        speakers = sorted(
-            (d for d in self._devices if is_speaker(d)),
-            key=lambda d: (0 if d.online else 1, d.name, d.did),
-        )
-        self._speaker_options: list[tuple[str, str]] = [
-            ("", "自动（第一个在线音箱）"),
-        ] + [(d.did, f"{d.name}（{d.room_name}）") for d in speakers]
-        current_did = settings_store.get_default_speaker_did()
-        cur_label = next(
-            (label for did, label in self._speaker_options if did == current_did),
-            self._speaker_options[0][1],
-        )
-        self._speaker_combo = themed_combo(
-            [label for _, label in self._speaker_options], current=cur_label)
-        # 音箱名含房间号可能较长：按最长选项文本自适应宽度
-        # （字体度量 + 箭头/内边距余量），避免选项被裁切
-        fm = self._speaker_combo.fontMetrics()
-        option_labels = [label for _, label in self._speaker_options]
-        text_w = max((fm.horizontalAdvance(t) for t in option_labels), default=120)
-        self._speaker_combo.setFixedWidth(min(max(text_w + 48, 150), 300))
-        speaker_row.addWidget(self._speaker_combo)
 
         # ── 带快捷操作面板的系统托盘 ──
         self._tray_item, self._tray_label, self._tray_desc, tray_row = self._make_item(
@@ -617,7 +585,7 @@ class SettingsDialog(OverlayDialog):
         update_row.addWidget(self._update_toggle)
 
         return self._build_scroll([
-            self._autostart_item, self._speaker_item, self._tray_item,
+            self._autostart_item, self._tray_item,
             self._start_min_item, self._hide_item, self._update_item,
         ])
 
@@ -700,7 +668,7 @@ class SettingsDialog(OverlayDialog):
         panel_card = f"QFrame {{ background: {SiColors.CARD}; border-radius: 10px; }}"
         for item in (self._tray_item, self._start_min_item, self._fab_item,
                      self._theme_item, self._color_item, self._autostart_item,
-                     self._speaker_item, self._hide_item, self._scale_item,
+                     self._hide_item, self._scale_item,
                      self._update_item, self._density_item):
             item.setStyleSheet(panel_card)
             # 高度按内容自适应（不固定）：长描述换行后行自然变高，
@@ -714,13 +682,13 @@ class SettingsDialog(OverlayDialog):
             f"color: {SiColors.TEXT_PRIMARY}; background: transparent;")
         for label in (self._tray_label, self._start_min_label, self._fab_label,
                       self._theme_label, self._color_label, self._custom_label, self._autostart_label,
-                      self._speaker_label, self._hide_label, self._scale_label,
+                      self._hide_label, self._scale_label,
                       self._update_label, self._density_label):
             label.setStyleSheet(
                 f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 10pt;")
         for desc in (self._tray_desc, self._start_min_desc, self._fab_desc,
                      self._theme_desc, self._color_desc, self._autostart_desc,
-                     self._speaker_desc, self._hide_desc, self._scale_desc,
+                     self._hide_desc, self._scale_desc,
                      self._update_desc, self._density_desc):
             desc.setStyleSheet(
                 f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
@@ -802,8 +770,6 @@ class SettingsDialog(OverlayDialog):
         super().retheme()
         self._apply_styles()
         self._on_tray_toggled(self._tray_toggle.isChecked())
-        self._apply_voice_fab_state(self._has_speaker)
-        self._apply_speaker_state(self._has_speaker)
         self._apply_autostart_state(self._autostart_supported)
 
     def _on_theme_selected(self, text: str) -> None:
@@ -943,7 +909,7 @@ class SettingsDialog(OverlayDialog):
             else:
                 swatch.setStyleSheet(
                     f"QPushButton {{ background: transparent; border: 1px dashed {SiColors.LINE};"
-                    " border-radius: 6px; }}")
+                    " border-radius: 6px; }")
         self._bg_group.setExclusive(True)
 
     def _update_bg_availability(self) -> None:
@@ -1125,15 +1091,7 @@ class SettingsDialog(OverlayDialog):
             settings_store.set_start_minimized(self._start_min_toggle.isChecked())
         else:
             settings_store.set_start_minimized(False)
-        # 默认输出音箱：下拉文案反查 did；无音箱时被灰置为「自动」存空串
-        idx = self._speaker_combo.currentIndex()
-        if 0 <= idx < len(self._speaker_options):
-            settings_store.set_default_speaker_did(self._speaker_options[idx][0])
-        # 语音浮浮球仅在带设备上下文时落盘：设备列表为空（如启动早期
-        # 打开设置）时 has_speaker 恒 False 会强制取消勾选，若照常
-        # 落盘会把用户已开启的设置静默抹成关闭
-        if self._devices:
-            settings_store.set_voice_fab_enabled(self._voice_fab_toggle.isChecked())
+        settings_store.set_voice_fab_enabled(self._voice_fab_toggle.isChecked())
         settings_store.set_hide_no_func_devices(self._hide_toggle.isChecked())
         settings_store.set_check_update_enabled(self._update_toggle.isChecked())
         settings_store.set_theme_mode(self._effective_mode())
@@ -1181,40 +1139,6 @@ class SettingsDialog(OverlayDialog):
             if hasattr(win, "apply_theme_mode"):
                 win.apply_theme_mode(self._original_mode)
         super().done(result)
-
-    def _apply_speaker_state(self, has_speaker: bool) -> None:
-        """有在线音箱时可选择；无则灰置下拉并强制「自动」。"""
-        self._speaker_combo.setEnabled(has_speaker)
-        color = SiColors.TEXT_PRIMARY if has_speaker else SiColors.TEXT_DISABLED
-        desc_color = SiColors.TEXT_SECONDARY if has_speaker else SiColors.TEXT_FAINT
-        self._speaker_label.setStyleSheet(
-            f"color: {color}; background: transparent; font-size: 10pt;")
-        self._speaker_desc.setStyleSheet(
-            f"color: {desc_color}; background: transparent; font-size: 8pt;")
-        if has_speaker:
-            self._speaker_combo.setGraphicsEffect(None)
-        else:
-            eff = QGraphicsOpacityEffect(self._speaker_combo)
-            eff.setOpacity(0.35)
-            self._speaker_combo.setGraphicsEffect(eff)
-            self._speaker_combo.setCurrentIndex(0)
-
-    def _apply_voice_fab_state(self, has_speaker: bool) -> None:
-        """有音箱时可交互，无音箱时灰置且强制关闭。"""
-        self._voice_fab_toggle.setEnabled(has_speaker)
-        label_color = SiColors.TEXT_PRIMARY if has_speaker else SiColors.TEXT_DISABLED
-        desc_color = SiColors.TEXT_SECONDARY if has_speaker else SiColors.TEXT_FAINT
-        self._fab_label.setStyleSheet(
-            f"color: {label_color}; background: transparent; font-size: 10pt;")
-        self._fab_desc.setStyleSheet(
-            f"color: {desc_color}; background: transparent; font-size: 8pt;")
-        if has_speaker:
-            self._voice_fab_toggle.setGraphicsEffect(None)
-        else:
-            eff = QGraphicsOpacityEffect(self._voice_fab_toggle)
-            eff.setOpacity(0.35)
-            self._voice_fab_toggle.setGraphicsEffect(eff)
-            self._voice_fab_toggle.setChecked(False)
 
     def _on_tray_toggled(self, enabled: bool) -> None:
         """父开关变化时启用/禁用子设置项。"""

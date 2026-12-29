@@ -10,7 +10,7 @@
 | 温湿度设备 | 卡片读取并显示温度、湿度；有可用读数的设备可加入托盘 | 本地使用中已读取 `anseny.sensor_ht.0314b`、`miaomiaoce.sensor_ht.t2`、`miaomiaoce.sensor_ht.t9` 的规格与读数。固件版本未统一记录，不保证同品牌全部型号。 |
 | 摄像头 | 实时预览、画质切换、静音、全屏；兼容云台型号支持拖动 | `chuangmi.camera.029a02` 有本地实机使用反馈。摄像头传输为实验性功能，固件、权限及网络均可能影响结果。 |
 | 调光、色温、RGB 灯 | 按可写属性显示亮度、色温和颜色控件，遵守属性范围 | 小控制窗已通过模拟设备交互测试；这些测试不是对应灯具的实机兼容性证明，欢迎补充真实型号反馈。 |
-| 小爱音箱 | 音箱选择、播放、暂停、切歌、音量和文字指令 | 有本地日常使用反馈；不同音箱、内容服务和账号权限可能有差别。型号列表仍待社区逐一验证。 |
+| 本地文字助手 | 主窗口和托盘输入中文指令 | 在本机解析。按设备规格校验可写属性，需登录并联网。实体音箱仅展示列表信息。 |
 | 插座、电视、洗衣机等 | 按设备类别和可写电源属性提供快捷开关 | 不能将“读取到电源属性”视为开机、唤醒或所有控制功能均已验证。洗衣机电源不等于开始洗涤。 |
 
 The table distinguishes local hardware feedback, metadata recognition and simulated-device testing. A visible card or an available property is not proof of complete compatibility. Dimming/color-temperature/RGB controls currently have simulated interaction coverage and still need broader physical-device testing.

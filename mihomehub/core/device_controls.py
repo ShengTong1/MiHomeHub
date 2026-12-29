@@ -2,6 +2,8 @@
 """Common, user-facing card roles; no editable raw MIoT property lists."""
 import re
 
+from .models import is_speaker
+
 
 def is_light(device):
     return ':device:light:' in getattr(device, 'spec_type', '') or any(
@@ -61,7 +63,7 @@ def is_camera(device):
 
 def supports_card_power(device):
     """Real appliance power, not router LEDs or sensor enable flags."""
-    if device.switch_channels:
+    if is_speaker(device) or device.switch_channels:
         return False
     if is_light(device) or is_direct_power(device):
         return True

@@ -156,13 +156,9 @@ class TrayController:
         self._quick.power_changed.connect(self._main._on_board_power_changed)
         self._quick.open_device_requested.connect(self._on_open_device)
         self._quick.remove_tray_item_requested.connect(self._main._remove_tray_item)
-        self._quick.speaker_changed.connect(self._main._update_voice_fab)
-
-    def refresh_speaker(self) -> None:
-        self._quick._update_audio_bar()
-
-    def refresh_audio_after_command(self, did: str) -> None:
-        self._quick._audio_bar.refresh_after_command(did)
+        quick = self._quick
+        quick.voice_submitted.connect(
+            lambda text, home: self._main._on_voice_command(text, quick, home))
 
     def set_access_state(self, state: str) -> None:
         """把登录/网络状态转发给快捷窗口，供主窗口通过公开接口调用。"""
@@ -271,7 +267,7 @@ class TrayController:
     def retheme(self) -> None:
         """主题切换：整个快捷窗口重建。
 
-        快捷窗口的内联样式散布在窗框/音频栏/语音条/设备行/工具条
+        快捷窗口的内联样式散布在窗框/语音条/设备行/工具条
         多处，逐控件补样式总有遗漏（曾反复出现新旧色混杂残留）；
         整窗重建让全部样式天然取新调色板。设备与开关状态由主窗口
         在本调用之后立刻 set_devices 推送，显示状态在此登记。

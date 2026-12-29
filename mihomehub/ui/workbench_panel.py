@@ -619,7 +619,6 @@ class WorkbenchPanel(QWidget):
                     self._module_builders[key] = _mk_single
 
         # 每个动作独立成卡，不再聚合为“更多操作”
-        text_actions = {"execute-text-directive", "play-text", "play-music", "play-radio", "execute-text-directive"}
         for act in detail.actions:
             key = f"action:{act.name}"
             title = self._cn_title(act.desc)
@@ -628,63 +627,24 @@ class WorkbenchPanel(QWidget):
                 title = f"{title}（{sum(t.startswith(title) for t in existing) + 1}）"
             desc = "动作"
             self._module_defs.append((key, title, desc))
-            def _mk_single_action(a=act, _needs_text=(act.name in text_actions)):
+            def _mk_single_action(a=act):
                 card = QFrame()
                 card.setObjectName("propCard")
                 card.prop = PropInfo(name=a.name, desc=a.desc, type="action", readable=False, writable=False)
                 card.refresh_value = lambda v: None  # type: ignore
-                if _needs_text:
-                    lay = QVBoxLayout(card)
-                    lay.setContentsMargins(20, 12, 20, 12)
-                    lay.setSpacing(8)
-                    lab = themed_label(self._cn_title(a.desc), SiColors.TEXT_PRIMARY)
-                    lab.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.DemiBold))
-                    lay.addWidget(lab)
-                    row = QHBoxLayout()
-                    row.setSpacing(8)
-                    from PySide6.QtWidgets import QLineEdit
-                    edit = QLineEdit()
-                    ph = "输入要执行的指令…" if a.name == "execute-text-directive" else "输入文本…"
-                    edit.setPlaceholderText(ph)
-                    edit.setFixedHeight(32)
-                    edit.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-                    edit.setStyleSheet(
-                        f"QLineEdit {{ background: {SiColors.WINDOW_BG}; border: 1px solid {SiColors.LINE}; border-radius: 8px; "
-                        f"padding: 6px 10px; color: {SiColors.TEXT_PRIMARY};"
-                        f" selection-background-color: {SiColors.THEME}; font-size: 10pt; }}"
-                        f"QLineEdit:focus {{ border-color: {SiColors.THEME}; }}"
-                    )
-                    row.addWidget(edit, 1)
-                    btn = QPushButton("执行")
-                    btn.setFixedSize(64, 32)
-                    btn.setCursor(Qt.PointingHandCursor)
-                    btn.setStyleSheet(primary_button_qss("0", 8, "9pt"))
-                    def _do_exec(n=a.name, e=edit):
-                        txt = e.text().strip()
-                        if not txt:
-                            e.setFocus()
-                            from mihomehub.ui.toast import Toast
-                            Toast.info(self, "请输入文本", 2000)
-                            return
-                        self._run_action(n, txt)
-                    btn.clicked.connect(lambda _, f=_do_exec: f())
-                    edit.returnPressed.connect(lambda f=_do_exec: f())
-                    row.addWidget(btn)
-                    lay.addLayout(row)
-                else:
-                    lay = QHBoxLayout(card)
-                    lay.setContentsMargins(20, 14, 20, 14)
-                    lay.setSpacing(12)
-                    lab = themed_label(self._cn_title(a.desc), SiColors.TEXT_PRIMARY)
-                    lab.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.DemiBold))
-                    lay.addWidget(lab)
-                    lay.addStretch(1)
-                    btn = QPushButton("执行")
-                    btn.setFixedSize(64, 32)
-                    btn.setCursor(Qt.PointingHandCursor)
-                    btn.setStyleSheet(primary_button_qss("0", 8, "9pt"))
-                    btn.clicked.connect(lambda _, n=a.name: self._run_action(n))
-                    lay.addWidget(btn)
+                lay = QHBoxLayout(card)
+                lay.setContentsMargins(20, 14, 20, 14)
+                lay.setSpacing(12)
+                lab = themed_label(self._cn_title(a.desc), SiColors.TEXT_PRIMARY)
+                lab.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.DemiBold))
+                lay.addWidget(lab)
+                lay.addStretch(1)
+                btn = QPushButton("执行")
+                btn.setFixedSize(64, 32)
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.setStyleSheet(primary_button_qss("0", 8, "9pt"))
+                btn.clicked.connect(lambda _, n=a.name: self._run_action(n))
+                lay.addWidget(btn)
                 card.setFixedHeight(76)
                 return card
             self._module_builders[key] = _mk_single_action
@@ -1248,21 +1208,12 @@ class WorkbenchPanel(QWidget):
         if section.prop.name in self._sections:
             section.refresh_value(value)
 
-    def _run_action(self, name: str, value=None) -> None:
+    def _run_action(self, name: str) -> None:
         did = self._current_did
         if did is None:
             return
-        # 文本类动作已在卡片上提供输入框，不再弹二次对话框
-        needs_text = name in ("execute-text-directive", "play-text", "play-music", "play-radio")
-        if needs_text and (value is None or (isinstance(value, str) and not value.strip())):
-            from mihomehub.ui.toast import Toast
-            Toast.info(self, "请输入文本", 2000)
-            return
-        run_value = value
-        if isinstance(value, str) and name in ("execute-text-directive", "play-text"):
-            run_value = [value]
         self._jobs.submit(
-            lambda: self._service.run_action(did, name, run_value) if run_value is not None else self._service.run_action(did, name),
+            lambda: self._service.run_action(did, name),
             on_success=lambda _: None,
             on_error=lambda e: self._handle_action_error(e, name),
         )

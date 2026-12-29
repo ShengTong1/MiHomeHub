@@ -26,8 +26,9 @@ class TrayQuickBehaviourTest(unittest.TestCase):
         self.assertIn("setGeometry(frozen)", src)
 
     def test_sync_height_honours_suppression(self):
-        src = inspect.getsource(TrayQuickWindow._sync_tray_height)
-        self.assertIn("_suppress_height_sync", src)
+        frozen = SimpleNamespace(_suppress_height_sync=True, resize=Mock())
+        TrayQuickWindow._sync_tray_height(frozen)
+        frozen.resize.assert_not_called()
 
     def test_columns_toggle_is_binary(self):
         src = inspect.getsource(TrayQuickWindow._toggle_columns)
@@ -39,14 +40,7 @@ class TrayQuickBehaviourTest(unittest.TestCase):
         self.assertNotIn("dlg.exec()", src)
 
     def test_home_switch_keeps_top_edge_fixed(self):
-        """切家庭后音频栏/语音栏仍在，面板几何与子控件位置都不动。
-
-        回归两件事：
-        1. 2026-12 之前底边贴边算法把顶边推下去 95px；
-        2. 音频栏/语音栏原本跟着家庭过滤走 —— 切到没有音箱的家庭时
-           两条栏一起隐藏、内容骤减 139px，布局重排，用户看到「整条
-           快捷栏跳一下」。音箱是全局输出偏好，不该随家庭过滤。
-        """
+        """切换家庭仅更新列表，保留指令条及标题位置。"""
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         paths = patch('mihomehub.core._json_store.data_file',
@@ -70,13 +64,11 @@ class TrayQuickBehaviourTest(unittest.TestCase):
         app.processEvents()
         geo0 = q.geometry()
         header0 = q._drag_header.mapToGlobal(q._drag_header.rect().topLeft()).y()
-        self.assertFalse(q._audio_bar.isHidden())
+        self.assertFalse(q._voice_frame.isHidden())
 
         q._set_home_filter('家')
         app.processEvents()
-        # 音箱在办公室，但音频栏是全局输出控制，切家庭后必须保留
-        self.assertFalse(q._audio_bar.isHidden(),
-                         "音频栏不该跟着家庭过滤消失（会导致面板重排）")
+        self.assertFalse(q._voice_frame.isHidden())
         self.assertEqual(q.geometry(), geo0)
         self.assertEqual(
             q._drag_header.mapToGlobal(q._drag_header.rect().topLeft()).y(),
@@ -86,8 +78,7 @@ class TrayQuickBehaviourTest(unittest.TestCase):
         app.processEvents()
         self.assertEqual(q.geometry(), geo0)
 
-    def test_speaker_pool_ignores_home_filter(self):
-        """音箱池取全量设备，不随家庭过滤缩小。"""
+    def test_command_uses_selected_home(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         paths = patch('mihomehub.core._json_store.data_file',
@@ -104,10 +95,42 @@ class TrayQuickBehaviourTest(unittest.TestCase):
         q.set_devices([dev('spk', 'xiaomi.wifispeaker.l09a', '办公室'),
                        dev('plug1', 'lumi.plug.maeu01', '家')], {})
         q._set_home_filter('家')
-        # 卡片列表被过滤，但音箱仍可被选中
         self.assertEqual([d.did for d in q._devices], ['plug1'])
-        self.assertIsNotNone(q._pick_speaker())
-        self.assertEqual(q._pick_speaker().did, 'spk')
+        callback = Mock()
+        q.voice_submitted.connect(callback)
+        q._voice_edit.setText("打开插座")
+        q._emit_voice()
+        callback.assert_called_once_with("打开插座", "家")
+
+    def test_return_never_activates_default_button(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from mihomehub.core import tray_store
+        from mihomehub.ui.power_button import PowerButton
+        app = QApplication.instance() or QApplication([])
+        jobs = SimpleNamespace(submit=Mock())
+        with TemporaryDirectory() as temp, patch("mihomehub.core._json_store.data_file",
+                                                 side_effect=lambda name: Path(temp) / name):
+            tray_store.save(["plug"])
+            q = TrayQuickWindow(SimpleNamespace(), jobs)
+            self.addCleanup(q.deleteLater)
+            q.set_devices([DeviceInfo("plug", "插座", "test.plug.x", "家", "卧室", True)],
+                          {"plug": True})
+            q.show_near_tray()
+            app.processEvents()
+            power = q.findChild(PowerButton)
+            self.assertFalse(power.autoDefault())
+            power.setDefault(True)  # 即使主题或插件指定了默认按钮，也不能触发它。
+            callback = Mock()
+            q.voice_submitted.connect(callback)
+            q._voice_edit.setFocus()
+            for key in (Qt.Key_Return, Qt.Key_Enter):
+                q._voice_edit.setText("未知指令")
+                QTest.keyClick(q._voice_edit, key)
+                QTest.keyClick(q._voice_edit, key)  # 空输入
+            self.assertEqual(callback.call_count, 2)
+            jobs.submit.assert_not_called()
+            q.hide()
 
     def test_height_recalc_uses_popup_bottom_baseline(self):
         """高度重算的让位基准必须与呼出位置同源。

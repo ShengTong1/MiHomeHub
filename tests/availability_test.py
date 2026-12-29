@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QNetworkInformation
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
-from mihomehub.core.availability import MESSAGES, NetworkMonitor, speaker_hint
+from mihomehub.core.availability import MESSAGES, NetworkMonitor
 from mihomehub.core.models import DeviceInfo
 from mihomehub.core.service import MijiaService, ServiceError
 from mihomehub.ui.main_window import MainWindow
@@ -67,7 +67,6 @@ class AvailabilityTest(unittest.TestCase):
         # 避免 _scroll.hide() 收回 310px 导致内部布局重排、内容整体下移
         self.assertFalse(self.quick._scroll.isHidden())
         self.assertTrue(self.quick._empty.isVisible())
-        self.assertTrue(self.quick._audio_bar.isHidden())
         self.assertTrue(self.quick._voice_frame.isHidden())
         self.assertTrue(self.window._scroll.isHidden())
 
@@ -90,7 +89,6 @@ class AvailabilityTest(unittest.TestCase):
         self.assertEqual(self.quick._empty.text(), MESSAGES['offline'])
         self.assertFalse(self.quick._scroll.isHidden())
         self.assertTrue(self.quick._empty.isVisible())
-        self.assertTrue(self.quick._audio_bar.isHidden())
         self.assertTrue(self.quick._voice_frame.isHidden())
         self.assertTrue(self.quick._drag_header.isHidden())
         self.assertTrue(self.window._scroll.isHidden())
@@ -111,19 +109,56 @@ class AvailabilityTest(unittest.TestCase):
         self.assertEqual(self.window._access_state(), 'ready')
         self.assertFalse(self.window._scroll.isHidden())
 
-    def test_no_speaker_and_offline_speaker_have_distinct_hints(self):
+    def test_assistant_does_not_require_a_speaker(self):
         self.window._logged_out = False
-        for devices, expected in (([self.light], '当前你还没有添加任何智能音箱'),
-                                  ([DeviceInfo('s', 'Speaker', 'xiaomi.wifispeaker.test', 'H', 'R', False)], '智能音箱当前离线')):
+        self.window._reconnecting = False
+        self.window._load_active = False
+        self.speaker.online = False
+        for devices in ([self.light], [self.speaker]):
             self.window._all_devices = devices
             self.window._sync_access_ui()
             self.quick.set_devices(devices, {})
-            self.assertEqual(self.window._access_hint.text(), expected)
-            self.assertEqual(self.quick._speaker_hint.text(), expected)
-            self.assertTrue(self.quick._audio_bar.isHidden())
-            self.assertTrue(self.quick._voice_frame.isHidden())
-            self.assertTrue(self.window._voice_fab.isHidden())
-        self.assertEqual(speaker_hint([self.speaker]), '')
+            self.assertEqual(self.window._access_hint.text(), "")
+            self.assertFalse(hasattr(self.quick, "_audio_bar"))
+            self.assertFalse(self.quick._voice_frame.isHidden())
+            self.assertFalse(self.window._voice_fab.isHidden())
+
+    def test_both_inputs_use_only_local_power_and_publish_confirmed_state(self):
+        from PySide6.QtCore import Qt
+        self.window._logged_out = self.window._load_active = self.window._reconnecting = False
+        self.light.name = "桌面显示器挂灯"
+        self.window._all_devices = [self.speaker, self.light]
+        self.window._sync_access_ui()
+        self.quick.set_devices(self.window._all_devices, {})
+        service = self.window._service
+        service.power_state.return_value = False
+        jobs = self.window._jobs
+        for edit in (self.window._voice_fab._edit, self.quick._voice_edit):
+            jobs.reset_mock()
+            service.reset_mock()
+            edit.setText("关闭显示器挂灯")
+            QTest.keyClick(edit, Qt.Key_Return)
+            jobs.submit.assert_called_once()
+            task = jobs.submit.call_args
+            result = task.args[0]()
+            task.kwargs["on_success"](result)
+            service.set_power_state.assert_called_once_with("light", False)
+            service.run_action.assert_not_called()
+            self.assertIs(self.window._known_power["light"], False)
+            jobs.reset_mock()
+            edit.setText("打开小爱音箱")
+            QTest.keyClick(edit, Qt.Key_Return)
+            jobs.submit.assert_not_called()
+
+    def test_account_switch_discards_queued_command(self):
+        self.window._logged_out = self.window._load_active = self.window._reconnecting = False
+        self.window._all_devices = [self.light]
+        self.window._on_voice_command("打开Light")
+        task = self.window._jobs.submit.call_args.args[0]
+        self.window._all_devices = []
+        with self.assertRaisesRegex(ValueError, "账号"):
+            task()
+        self.window._service.set_power_state.assert_not_called()
 
     def test_blocked_service_does_not_execute_previously_queued_controls(self):
         service = MijiaService.__new__(MijiaService)
