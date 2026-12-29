@@ -12,10 +12,10 @@ from Crypto.PublicKey import ECC
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 
-from app import resource_path
-from app.core.camera_access import CameraSource, build_camera_source
-from app.core.camera_preview import CameraPreviewError, CameraSession
-from app.ui.camera_preview import CameraPreviewPanel
+from mihomehub import resource_path
+from mihomehub.core.camera_access import CameraSource, build_camera_source
+from mihomehub.core.camera_preview import CameraPreviewError, CameraSession
+from mihomehub.ui.camera_preview import CameraPreviewPanel
 
 
 class CameraAccessTest(unittest.TestCase):
@@ -104,7 +104,7 @@ class CameraPanelTest(unittest.TestCase):
         self.backend = SimpleNamespace(cancelled=False, start=Mock(return_value="rtsp://127.0.0.1:1/test"))
         self.backend.command = Mock(return_value=True)
         self.backend.stop = Mock(side_effect=lambda: setattr(self.backend, "cancelled", True))
-        self.factory = patch("app.ui.camera_preview.CameraSession", return_value=self.backend)
+        self.factory = patch("mihomehub.ui.camera_preview.CameraSession", return_value=self.backend)
         self.factory.start()
         self.panel = CameraPreviewPanel(self.service, self.jobs, self.device)
         self.panel._player = Mock()
@@ -166,7 +166,7 @@ class CameraPanelTest(unittest.TestCase):
 
     def test_player_errors_keep_the_real_category_without_leaking_backend_text(self):
         from PySide6.QtMultimedia import QMediaPlayer
-        from app.core.diagnostics import build_report
+        from mihomehub.core.diagnostics import build_report
         for error, code in [(QMediaPlayer.Error.ResourceError, 'PLAYER_RESOURCE'),
                             (QMediaPlayer.Error.FormatError, 'PLAYER_FORMAT'),
                             (QMediaPlayer.Error.NetworkError, 'PLAYER_NETWORK'),
@@ -281,15 +281,15 @@ class CameraPanelTest(unittest.TestCase):
         self.panel._session = self.backend
         frame = QVideoFrame(QImage(640, 360, QImage.Format_RGB32))
         self.panel._on_frame(frame)
-        with patch('app.ui.camera_preview.time.monotonic', return_value=100):
+        with patch('mihomehub.ui.camera_preview.time.monotonic', return_value=100):
             self.panel._drag(1)
         self.assertTrue(self.panel._canvas.drag_busy)
         self.panel._drag(2)
-        with patch('app.ui.camera_preview.time.monotonic', return_value=101):
+        with patch('mihomehub.ui.camera_preview.time.monotonic', return_value=101):
             self.panel._on_frame(frame)
         self.assertTrue(self.panel._canvas.drag_busy)
         self.backend.command.assert_called_once_with('PTZ', 1)
-        with patch('app.ui.camera_preview.time.monotonic', return_value=102):
+        with patch('mihomehub.ui.camera_preview.time.monotonic', return_value=102):
             self.panel._on_frame(frame)
             self.assertFalse(self.panel._canvas.drag_busy)
             self.backend.command.assert_called_once_with('PTZ', 1)
@@ -319,7 +319,7 @@ class CameraPanelTest(unittest.TestCase):
         self.backend.start.assert_not_called()
 
     def test_muted_and_stale_audio_cannot_open_audio_output(self):
-        with patch('app.ui.camera_preview.QAudioSink') as audio:
+        with patch('mihomehub.ui.camera_preview.QAudioSink') as audio:
             self.panel._playing = True
             self.panel._on_pcm(self.panel._generation, 8000, bytes(160))
             self.panel._muted = False

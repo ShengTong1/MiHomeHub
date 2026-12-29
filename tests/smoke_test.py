@@ -81,10 +81,10 @@ def main() -> int:
 
     # 适配层自身可加载（导入即验证）
     try:
-        from app.core.service import MijiaService, ServiceError
+        from mihomehub.core.service import MijiaService, ServiceError
         assert MijiaService is not None and ServiceError is not None
     except Exception as exc:
-        failures.append(f"app.core.service 加载失败: {exc}")
+        failures.append(f"mihomehub.core.service 加载失败: {exc}")
 
     if failures:
         print("发现以下兼容性问题:")

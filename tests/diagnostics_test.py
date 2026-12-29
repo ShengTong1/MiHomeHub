@@ -10,12 +10,12 @@ from unittest.mock import Mock, patch
 import requests
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from app.core.diagnostics import build_report, fetch_public_spec, safe_observation
-from app.core.models import DeviceInfo
-from app.core.service import MijiaService
-from app.core.camera_access import build_camera_source
-from app.core.camera_preview import CameraPreviewError
-from app.ui.diagnostic_dialog import DiagnosticDialog
+from mihomehub.core.diagnostics import build_report, fetch_public_spec, safe_observation
+from mihomehub.core.models import DeviceInfo
+from mihomehub.core.service import MijiaService
+from mihomehub.core.camera_access import build_camera_source
+from mihomehub.core.camera_preview import CameraPreviewError
+from mihomehub.ui.diagnostic_dialog import DiagnosticDialog
 from tests.camera_preview_test import Jobs
 
 
@@ -70,7 +70,7 @@ class DiagnosticCoreTest(unittest.TestCase):
         service = MijiaService.__new__(MijiaService)
         service._api = Mock(api_base_url='https://de.api.io.mi.com/app')
         service._spec_cache = {}
-        with patch('app.core.diagnostics.fetch_public_spec', return_value=(SPEC, 'ok')) as fetch:
+        with patch('mihomehub.core.diagnostics.fetch_public_spec', return_value=(SPEC, 'ok')) as fetch:
             data = payload(service.device_diagnostic_report(DEVICE))
         fetch.assert_called_once_with(URN)
         service._api.get_devices_prop.assert_not_called()
@@ -78,7 +78,7 @@ class DiagnosticCoreTest(unittest.TestCase):
         service._api.session.post.assert_not_called()
         self.assertEqual(data['device']['cloud_region'], 'de')
         service.set_control_access('offline')
-        with patch('app.core.diagnostics.fetch_public_spec') as fetch:
+        with patch('mihomehub.core.diagnostics.fetch_public_spec') as fetch:
             data = payload(service.device_diagnostic_report(DEVICE))
             fetch.assert_not_called()
         self.assertEqual(data['capabilities']['fetch_status'], 'offline_or_not_authorized')
@@ -88,14 +88,14 @@ class DiagnosticCoreTest(unittest.TestCase):
         response.iter_content.return_value = [json.dumps(SPEC).encode()]
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
-        with patch('app.core.diagnostics.requests.get', return_value=response) as get:
+        with patch('mihomehub.core.diagnostics.requests.get', return_value=response) as get:
             spec, status = fetch_public_spec(URN)
             self.assertEqual(status, 'ok')
             self.assertEqual(spec, SPEC)
             self.assertEqual(get.call_args.kwargs, {'params': {'type': URN}, 'timeout': (3, 6), 'stream': True})
-        with patch('app.core.diagnostics.requests.get', side_effect=requests.Timeout('PRIVATE-URL')):
+        with patch('mihomehub.core.diagnostics.requests.get', side_effect=requests.Timeout('PRIVATE-URL')):
             self.assertEqual(fetch_public_spec(URN), (None, 'public_spec_timeout'))
-        with patch('app.core.diagnostics.requests.get') as get:
+        with patch('mihomehub.core.diagnostics.requests.get') as get:
             self.assertEqual(fetch_public_spec('https://PRIVATE-URL')[1], 'no_public_spec_type')
             get.assert_not_called()
 

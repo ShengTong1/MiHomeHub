@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import patch
 from PySide6.QtGui import QIcon, QImage
 from PySide6.QtWidgets import QApplication
-from app import APP_NAME, resource_path
-from app.core import _json_store
+from mihomehub import APP_NAME, resource_path
+from mihomehub.core import _json_store
 
 
 class BrandingTest(unittest.TestCase):
@@ -18,21 +18,21 @@ class BrandingTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_window_and_tray_icons_have_charcoal_background_and_white_mark(self):
-        self.assertEqual(APP_NAME, 'MijiaDeck')
+        self.assertEqual(APP_NAME, 'MiHomeHub')
         for file in ('icon.png', 'tray_icon.png', 'tray_icon_light.png'):
-            image = QImage(str(resource_path(f'app/ui/{file}')))
+            image = QImage(str(resource_path(f'mihomehub/ui/{file}')))
             self.assertFalse(image.isNull())
             scale = image.width() / 512
             self.assertEqual(image.pixelColor(round(256 * scale), round(30 * scale)).name(), '#303238')
             self.assertEqual(image.pixelColor(round(120 * scale), round(150 * scale)).name(), '#ffffff')
-        icon = QIcon(str(resource_path('app/ui/icon.ico')))
+        icon = QIcon(str(resource_path('mihomehub/ui/icon.ico')))
         self.assertEqual({s.width() for s in icon.availableSizes()}, {16, 24, 32, 48, 64, 128, 256})
 
     def test_renamed_packaged_data_copies_old_settings_without_overwriting_new_data(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             old = root / 'MiHome-Windows'
-            target = root / 'MijiaDeck'
+            target = root / 'MiHomeHub'
             bundle = root / 'bundle'
             for path in (old, target, bundle):
                 path.mkdir()
@@ -41,9 +41,10 @@ class BrandingTest(unittest.TestCase):
             (target / 'tray.json').write_text('{"source":"new"}', encoding='utf-8')
             (bundle / 'workbench.json').write_text('{"position":8}', encoding='utf-8')
             with patch.dict(os.environ, {'LOCALAPPDATA': temp}), \
-                 patch('app.is_packaged', return_value=True), \
+                 patch.dict(os.environ, {'MIJIADECK_DATA_DIR': ''}), \
+                 patch('mihomehub.is_packaged', return_value=True), \
                  patch.object(_json_store, '_migrated', False), \
-                 patch('sys.argv', [str(bundle / 'MijiaDeck.exe')]), \
+                 patch('sys.argv', [str(bundle / 'MiHomeHub.exe')]), \
                  patch('sys.executable', str(bundle / 'python.exe')):
                 self.assertEqual(_json_store.data_file('settings.json'), target / 'settings.json')
                 self.assertEqual(_json_store.read_json(target / 'settings.json', {}), {'theme': 'dark'})
@@ -52,7 +53,9 @@ class BrandingTest(unittest.TestCase):
                 self.assertTrue((old / 'settings.json').exists())
 
     def test_source_mode_retains_existing_local_settings_location(self):
-        with patch('app.is_packaged', return_value=False):
+        # conftest 给整个测试进程设了临时数据目录，这条断言要的是「没有覆盖时」
+        with patch.dict(os.environ, {'MIJIADECK_DATA_DIR': ''}), \
+             patch('mihomehub.is_packaged', return_value=False):
             self.assertEqual(_json_store.data_dir(), Path(_json_store.__file__).resolve().parents[2])
 
 

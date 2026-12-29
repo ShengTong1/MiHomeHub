@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from app.core.service import MijiaService, ServiceError
+from mihomehub.core.service import MijiaService, ServiceError
 
 
 SPEC = {
@@ -94,7 +94,7 @@ class SplitSwitchTest(unittest.TestCase):
         self.assertEqual(specs["123"], SPEC)
 
     def test_detail_reads_and_writes_use_parent_but_preserve_card_id(self):
-        with patch("app.core.service.get_device_info", return_value=deepcopy(SPEC)):
+        with patch("mihomehub.core.service.get_device_info", return_value=deepcopy(SPEC)):
             detail = self.service.device_detail("123.s4")
         self.assertEqual(detail.did, "123.s4")
         self.assertEqual([p.name for p in detail.props], ["on-4"])
@@ -119,12 +119,14 @@ class SplitSwitchTest(unittest.TestCase):
         self.assertEqual(self.service.power_states(["123.s3"]), {"123.s3": False})
 
     def test_poll_retries_cached_unknown_but_skips_offline(self):
-        from app.ui.main_window import MainWindow
+        from mihomehub.ui.main_window import MainWindow
+        from mihomehub.core.transports import PollingTransport
         devices = [SimpleNamespace(did="123.s3", online=True),
                    SimpleNamespace(did="offline", online=False)]
         window = SimpleNamespace(
             _visible_devices=lambda: devices, _known_power={"123.s3": None},
             _jobs=Mock(), _service=self.service,
+            _power_transport=PollingTransport(self.service),
             _apply_power_states=Mock(), _on_poll_error=Mock())
         for force in (False, True):
             MainWindow._refresh_power_states(window, force)

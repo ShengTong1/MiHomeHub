@@ -8,12 +8,12 @@ import unittest
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication, QWidget
-from app.core import tray_store
-from app.core.models import DeviceInfo
-from app.ui.device_card import DeviceCard
-from app.ui.main_window import MainWindow
-from app.ui.tray.manager_dialog import TrayManagerDialog
-from app.ui.tray.quick_window import TrayQuickWindow
+from mihomehub.core import tray_store
+from mihomehub.core.models import DeviceInfo
+from mihomehub.ui.device_card import DeviceCard
+from mihomehub.ui.main_window import MainWindow
+from mihomehub.ui.tray.manager_dialog import TrayManagerDialog
+from mihomehub.ui.tray.quick_window import TrayQuickWindow
 from tests.device_controls_test import Jobs
 from tools.test_light_controls import VirtualLightService
 
@@ -28,7 +28,7 @@ class TrayMembershipTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         for name, kwargs in [('data_file', {'side_effect': lambda n: Path(self.temp.name) / n}),
                              ('data_dir', {'return_value': Path(self.temp.name)})]:
-            p = patch('app.core._json_store.' + name, **kwargs)
+            p = patch('mihomehub.core._json_store.' + name, **kwargs)
             p.start()
             self.addCleanup(p.stop)
         self.widgets = []
@@ -39,23 +39,17 @@ class TrayMembershipTest(unittest.TestCase):
             w.deleteLater()
         self.app.processEvents()
 
-    def test_membership_changes_preserve_scene_snapshots_and_mixed_order(self):
-        scene = {'scene_id': 'same', 'name': 'Scene', 'home_id': 'home', 'home_name': 'Home'}
+    def test_membership_changes_preserve_selection_and_order(self):
         tray_store.save(['same', 'other'])
-        tray_store.save_scenes([scene])
-        order = [{'type': 'scene', 'id': 'same'}, {'type': 'device', 'id': 'same'},
-                 {'type': 'device', 'id': 'other'}]
+        order = [{'type': 'device', 'id': 'same'}, {'type': 'device', 'id': 'other'}]
         tray_store.save_order(order)
         tray_store.set_device_selected('same', True)
         self.assertEqual(tray_store.load_order(), order)
-        tray_store.remove_item('device', 'same')
-        self.assertEqual(tray_store.load_order(), [order[0], order[2]])
-        self.assertEqual(tray_store.load_scenes(), [scene])
+        tray_store.remove('same')
+        self.assertEqual(tray_store.load_order(), [order[1]])
         tray_store.set_device_selected('same', True)
         self.assertEqual(tray_store.load_order()[-1], {'type': 'device', 'id': 'same'})
-        tray_store.remove_item('scene', 'same')
         self.assertIn('same', tray_store.load())
-        self.assertEqual(tray_store.load_scenes(), [])
 
     def test_right_click_add_then_tray_remove_updates_editor_and_visible_rows(self):
         service, jobs = VirtualLightService(), Jobs()
@@ -72,14 +66,14 @@ class TrayMembershipTest(unittest.TestCase):
         window._update_tray_devices = Mock(side_effect=lambda: quick.set_devices(window._all_devices, {}))
         quick.remove_tray_item_requested.connect(window._remove_tray_item)
         self.assertIsNone(window._build_device_tray_menu(router.did))
-        with patch('app.ui.main_window.Toast.info'):
+        with patch('mihomehub.ui.main_window.Toast.info'):
             menu = window._build_device_tray_menu(light.did)
             self.widgets.append(menu)
             self.assertEqual(menu.actions()[0].text(), '添加到托盘窗口')
             menu.actions()[0].trigger()
         self.assertTrue(tray_store.contains(light.did))
         self.assertEqual(quick._grid.itemAt(0).widget()._did, light.did)
-        editor = TrayManagerDialog(window._all_devices, scenes=[])
+        editor = TrayManagerDialog(window._all_devices)
         self.widgets.append(editor)
         self.assertEqual(editor._checks[light.did].text(), '✓')
         menu = window._build_device_tray_menu(light.did)
@@ -92,7 +86,7 @@ class TrayMembershipTest(unittest.TestCase):
         menu = window._build_device_tray_menu(light.did)
         self.widgets.append(menu)
         self.assertEqual(menu.actions()[0].text(), '添加到托盘窗口')
-        editor = TrayManagerDialog(window._all_devices, scenes=[])
+        editor = TrayManagerDialog(window._all_devices)
         self.widgets.append(editor)
         self.assertEqual(editor._checks[light.did].text(), '+')
         self.assertNotIn('router', editor._checks)

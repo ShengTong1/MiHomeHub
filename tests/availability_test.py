@@ -11,10 +11,10 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QNetworkInformation
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
-from app.core.availability import MESSAGES, NetworkMonitor, speaker_hint
-from app.core.models import DeviceInfo
-from app.core.service import MijiaService, ServiceError
-from app.ui.main_window import MainWindow
+from mihomehub.core.availability import MESSAGES, NetworkMonitor, speaker_hint
+from mihomehub.core.models import DeviceInfo
+from mihomehub.core.service import MijiaService, ServiceError
+from mihomehub.ui.main_window import MainWindow
 
 
 class Monitor(QObject):
@@ -34,11 +34,11 @@ class AvailabilityTest(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         for target, kwargs in (
-            ('app.core._json_store.data_file', {'side_effect': lambda n: Path(self.temp.name) / n}),
-            ('app.core._json_store.data_dir', {'return_value': Path(self.temp.name)}),
-            ('app.core.availability.NetworkMonitor', {'new': Monitor}),
-            ('app.ui.main_window.MijiaService', {'return_value': Mock()}),
-            ('app.ui.main_window.JobExecutor', {'return_value': Mock()}),
+            ('mihomehub.core._json_store.data_file', {'side_effect': lambda n: Path(self.temp.name) / n}),
+            ('mihomehub.core._json_store.data_dir', {'return_value': Path(self.temp.name)}),
+            ('mihomehub.core.availability.NetworkMonitor', {'new': Monitor}),
+            ('mihomehub.ui.main_window.MijiaService', {'return_value': Mock()}),
+            ('mihomehub.ui.main_window.JobExecutor', {'return_value': Mock()}),
             ('PySide6.QtWidgets.QSystemTrayIcon.show', {}),
         ):
             patcher = patch(target, **kwargs)
@@ -63,7 +63,10 @@ class AvailabilityTest(unittest.TestCase):
         self.quick.set_devices([self.speaker, self.light], {'light': True})
         self.quick.show_near_tray()
         self.assertEqual(self.quick._empty.text(), MESSAGES['signed_out'])
-        self.assertTrue(self.quick._scroll.isHidden())
+        # 新契约：滚动区常驻占位（空状态提示在滚动区内部显示），
+        # 避免 _scroll.hide() 收回 310px 导致内部布局重排、内容整体下移
+        self.assertFalse(self.quick._scroll.isHidden())
+        self.assertTrue(self.quick._empty.isVisible())
         self.assertTrue(self.quick._audio_bar.isHidden())
         self.assertTrue(self.quick._voice_frame.isHidden())
         self.assertTrue(self.window._scroll.isHidden())
@@ -85,7 +88,8 @@ class AvailabilityTest(unittest.TestCase):
         self.window._on_network_changed(False)
         self.quick.show_near_tray()
         self.assertEqual(self.quick._empty.text(), MESSAGES['offline'])
-        self.assertTrue(self.quick._scroll.isHidden())
+        self.assertFalse(self.quick._scroll.isHidden())
+        self.assertTrue(self.quick._empty.isVisible())
         self.assertTrue(self.quick._audio_bar.isHidden())
         self.assertTrue(self.quick._voice_frame.isHidden())
         self.assertTrue(self.quick._drag_header.isHidden())
@@ -128,10 +132,10 @@ class AvailabilityTest(unittest.TestCase):
         for operation in (lambda: service.set_power_state('light', True),
                           lambda: service.write_prop('light', 'on', True),
                           lambda: service.run_action('speaker', 'play'),
-                          lambda: service.power_states(['light']),
-                          lambda: service.read_metrics(['light'])):
+                          lambda: service.power_states(['light'])):
             with self.assertRaises(ServiceError):
                 operation()
+        # 读属性属于只读操作：与米家一致，控制受限时仍允许读取温湿度等展示数据
         self.assertFalse(service._api.mock_calls)
 
     def test_system_network_reachability_does_not_treat_unknown_as_logout(self):
@@ -158,9 +162,9 @@ class AvailabilityTest(unittest.TestCase):
         first, second = Reply(), Reply()
         manager = Mock()
         manager.head.side_effect = [first, second]
-        with patch('app.core.availability.QNetworkInformation.loadDefaultBackend'), \
-             patch('app.core.availability.QNetworkInformation.instance', return_value=Backend()), \
-             patch('app.core.availability.QNetworkAccessManager', return_value=manager):
+        with patch('mihomehub.core.availability.QNetworkInformation.loadDefaultBackend'), \
+             patch('mihomehub.core.availability.QNetworkInformation.instance', return_value=Backend()), \
+             patch('mihomehub.core.availability.QNetworkAccessManager', return_value=manager):
             monitor = NetworkMonitor()
         self.app.processEvents()  # consume the initial scheduled probe
         changes = []

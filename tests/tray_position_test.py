@@ -11,8 +11,8 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QEnterEvent, QGuiApplication, QMouseEvent
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
-from app.core import settings_store
-from app.ui.tray.quick_window import TrayQuickWindow
+from mihomehub.core import settings_store
+from mihomehub.ui.tray.quick_window import TrayQuickWindow
 
 
 class TrayPositionTest(unittest.TestCase):
@@ -23,7 +23,7 @@ class TrayPositionTest(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        paths = patch('app.core._json_store.data_file', side_effect=lambda name: Path(self.temp.name) / name)
+        paths = patch('mihomehub.core._json_store.data_file', side_effect=lambda name: Path(self.temp.name) / name)
         paths.start()
         self.addCleanup(paths.stop)
         self.windows = []

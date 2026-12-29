@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Every selectable color provides separate light/dark interaction roles."""
 import unittest
-from app.ui import si_theme
+from mihomehub.ui import si_theme
 
 
 class ThemeColorTest(unittest.TestCase):
@@ -10,7 +10,7 @@ class ThemeColorTest(unittest.TestCase):
         si_theme.set_theme('light')
 
     def test_each_color_has_distinct_surface_and_interaction_roles(self):
-        from app.ui.settings_dialog import _THEME_COLORS
+        from mihomehub.ui.settings_dialog import _THEME_COLORS
         for accent in ('green', 'pink', 'yellow', 'blue'):
             modes = []
             for mode in ('light', 'dark'):

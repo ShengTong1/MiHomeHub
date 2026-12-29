@@ -8,17 +8,17 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from app.core.models import DeviceInfo
-from app.core.device_controls import supports_card_power, has_device_details, tray_eligible, prune_tray_selection
-from app.core import tray_store
-from app.ui.device_card import DeviceCard
-from app.ui.device_dialog import DeviceDetailDialog
-from app.ui.tray.manager_dialog import TrayManagerDialog
-from app.ui.tray.quick_window import TrayQuickWindow
+from mihomehub.core.models import DeviceInfo
+from mihomehub.core.device_controls import supports_card_power, has_device_details, tray_eligible, prune_tray_selection
+from mihomehub.core import tray_store
+from mihomehub.ui.device_card import DeviceCard
+from mihomehub.ui.device_dialog import DeviceDetailDialog
+from mihomehub.ui.tray.manager_dialog import TrayManagerDialog
+from mihomehub.ui.tray.quick_window import TrayQuickWindow
 from tools.test_light_controls import VirtualLightService
 from tests.device_controls_test import Jobs
 from tests import split_switch_test
-from app.core.service import ServiceError
+from mihomehub.core.service import ServiceError
 
 
 def device(model, kind, did='test'):
@@ -31,7 +31,7 @@ class CardRolesTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_display_devices_ignore_old_cached_on_and_cannot_open_generic_editor(self):
+    def test_display_devices_ignore_old_cached_on_but_open_readonly_detail(self):
         for model, kind in [('xiaomi.router.rn01', 'router'),
                             ('anseny.sensor_ht.1', 'temperature-humidity-sensor'),
                             ('test.sensor_occupy.1', 'occupancy-sensor'),
@@ -45,14 +45,15 @@ class CardRolesTest(unittest.TestCase):
                 self.assertTrue(card._power_btn.isHidden())
                 opened = Mock(); card.open_requested.connect(opened)
                 card.show(); QTest.mouseClick(card, Qt.LeftButton, pos=QPoint(10,10))
-                opened.assert_not_called()
+                # 只读设备卡片也可打开详情抽屉（打开后仅展示读数/可用操作）
+                opened.assert_called_once_with('test')
                 with self.assertRaises(ValueError):
                     DeviceDetailDialog(Mock(), Mock(), d)
                 card.hide(); card.deleteLater()
 
     def test_camera_play_buttons_open_once_without_power_and_disable_when_offline(self):
         from dataclasses import replace
-        from app.ui.tray.camera_corner_tag import CameraCornerTag
+        from mihomehub.ui.tray.camera_corner_tag import CameraCornerTag
         for online in (True, False):
             d = replace(device('test.camera.1','camera','camera'), online=online)
             card = DeviceCard(d)
@@ -74,7 +75,7 @@ class CardRolesTest(unittest.TestCase):
             self.assertEqual(card._play_btn._icon_size, 26)
             self.assertAlmostEqual(card._play_btn._glyph.width() /
                                    card._play_btn._glyph.devicePixelRatioF(), 26, delta=1)
-            with TemporaryDirectory() as folder, patch('app.core._json_store.data_file',
+            with TemporaryDirectory() as folder, patch('mihomehub.core._json_store.data_file',
                     side_effect=lambda name: Path(folder)/name):
                 service = VirtualLightService()
                 service.toggle_power = Mock()
@@ -131,24 +132,22 @@ class CardRolesTest(unittest.TestCase):
             {'name':'temperature','type':'float','rw':'r'})
         self.assertTrue(tray_eligible(s.list_devices()[0]))
 
-    def test_tray_editor_and_existing_selection_use_same_roles_preserving_scenes(self):
+    def test_tray_editor_and_existing_selection_use_same_roles(self):
         router = device('xiaomi.router.rn01','router','router')
         sensor = device('test.sensor_ht.1','temperature-humidity-sensor','sensor')
         sensor.metric_features = ['temperature']
         camera = device('test.camera.1','camera','camera')
         empty_sensor = device('ainice.sensor_occupy.bt','occupancy-sensor','empty-sensor')
         empty_sensor.metric_features = []
-        with TemporaryDirectory() as folder, patch('app.core._json_store.data_file',
+        with TemporaryDirectory() as folder, patch('mihomehub.core._json_store.data_file',
                 side_effect=lambda name: Path(folder)/name):
             tray_store.save(['router','empty-sensor','sensor','missing'])
-            tray_store.save_scenes([{'scene_id':'scene','name':'场景','home_id':'1','home_name':'家'}])
-            tray_store.save_order([{'type':'device','id':'router'}, {'type':'scene','id':'scene'},
+            tray_store.save_order([{'type':'device','id':'router'},
                                    {'type':'device','id':'sensor'}, {'type':'device','id':'missing'}])
             prune_tray_selection([router,empty_sensor,sensor,camera])
             self.assertEqual(tray_store.load(), ['sensor','missing'])
-            self.assertEqual(tray_store.load_order()[0], {'type':'scene','id':'scene'})
-            self.assertEqual(len(tray_store.load_scenes()),1)
-            dialog = TrayManagerDialog([router,empty_sensor,sensor,camera], scenes=[])
+            self.assertEqual(tray_store.load_order()[0], {'type':'device','id':'sensor'})
+            dialog = TrayManagerDialog([router,empty_sensor,sensor,camera])
             self.assertEqual(set(dialog._checks), {'sensor','camera'})
             dialog.deleteLater()
             quick = TrayQuickWindow(VirtualLightService(), Jobs())
@@ -158,5 +157,5 @@ class CardRolesTest(unittest.TestCase):
             row = next(quick._grid.itemAt(i).widget() for i in range(quick._grid.count())
                        if getattr(quick._grid.itemAt(i).widget(), '_did', None) == 'sensor')
             self.assertIsNone(row._power_btn)
-            self.assertEqual(row.cursor().shape(), Qt.ArrowCursor)
+            self.assertEqual(row.cursor().shape(), Qt.PointingHandCursor)
             quick.hide(); quick.deleteLater()

@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mijiadeck"
+name = "mihomehub"
 version = "1.1.2"
-description = "MijiaDeck — 米家设备的 Windows 桌面控制端"
+description = "MiHomeHub — 米家设备的 Windows 桌面控制端"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
@@ -26,10 +26,15 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-# 自动发现全部子包：手工枚举曾漏掉 app.ui.tray 与 siui 的多个子包
-include = ["app", "app.*"]
+# 自动发现全部子包：手工枚举曾漏掉 mihomehub.ui.tray 与 siui 的多个子包
+include = ["mihomehub", "mihomehub.*"]
 exclude = ["tests", "tests.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 历史备份目录、临时构建目录里也有同名 tests 包，别让 pytest 递归进去
+norecursedirs = ["_backup_rename_*", "dist", "build", ".venv"]
 
 [tool.setuptools.package-data]
 # 运行期资源：非 editable 安装（pip install .）时也需要这些文件
-"app.ui" = ["*.png", "*.ico", "icons/*.svg"]
+"mihomehub.ui" = ["*.png", "*.ico", "icons/*.svg"]

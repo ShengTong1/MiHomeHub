@@ -11,10 +11,10 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
-from app.core import account_store, settings_store
-from app.core.jobs import JobExecutor
-from app.core.update_checker import ReleaseInfo
-from app.ui.footer_bar import FooterBar
+from mihomehub.core import account_store, settings_store
+from mihomehub.core.jobs import JobExecutor
+from mihomehub.core.update_checker import ReleaseInfo
+from mihomehub.ui.footer_bar import FooterBar
 
 
 class FooterAccountTest(unittest.TestCase):
@@ -36,17 +36,18 @@ class FooterAccountTest(unittest.TestCase):
         self.assertTrue(bar.version.isVisible())
         self.assertTrue(bar.update_button.isVisible())
         bar.set_logged_in(False)
-        self.assertEqual(bar.account.text(), '登录账号')
-        self.assertTrue(bar.account.isVisible())
-        bar.set_logged_in(True)
-        self.assertEqual(bar.account.text(), '退出登录')
+        # 右下角“退出登录”已移除：账号按钮对象保留但绝不进入界面
+        self.assertFalse(bar.account.isVisible())
+        lay = bar.layout()
+        widgets = [lay.itemAt(i).widget() for i in range(lay.count())]
+        self.assertNotIn(bar.account, widgets)
         bar.hide()
         bar.deleteLater()
 
     def test_preferences_are_restored_per_account_without_changing_theme(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch('app.core._json_store.data_file', side_effect=lambda name: root/name):
+            with patch('mihomehub.core._json_store.data_file', side_effect=lambda name: root/name):
                 tray_a = {'version': 1, 'devices': ['device-a'], 'scenes': [{'scene_id':'scene-a'}]}
                 (root/'tray.json').write_text(json.dumps(tray_a))
                 settings_store.set_theme_color('blue')
@@ -65,7 +66,7 @@ class FooterAccountTest(unittest.TestCase):
                 self.assertEqual(settings_store.get_theme_color(), 'blue')
 
     def test_logout_only_removes_test_auth_and_clears_session_caches(self):
-        from app.core.service import MijiaService
+        from mihomehub.core.service import MijiaService
         with tempfile.TemporaryDirectory() as directory:
             auth = Path(directory)/'auth.json'
             auth.write_text('{}')
@@ -74,16 +75,14 @@ class FooterAccountTest(unittest.TestCase):
             service._api = old_api
             service._device_cache = {'old': object()}
             service._device_index = {'old': object()}
-            service._home_ids = {'old':'home'}
-            with patch('app.core.account_store.activate'), patch('app.core.account_store.deactivate'), \
-                 patch('app.core.service.mijiaAPI', return_value=SimpleNamespace(auth_data={})):
+            with patch('mihomehub.core.account_store.activate'), patch('mihomehub.core.account_store.deactivate'), \
+                 patch('mihomehub.core.service.mijiaAPI', return_value=SimpleNamespace(auth_data={})):
                 service.logout()
             self.assertFalse(auth.exists())
             self.assertEqual(old_api.auth_data, {})
             old_api.session.close.assert_called_once()
             self.assertEqual(service._device_cache, {})
             self.assertEqual(service._device_index, {})
-            self.assertIsNone(service._home_ids)
 
     def test_cancel_pending_discards_old_account_callbacks(self):
         jobs = JobExecutor()
@@ -112,7 +111,7 @@ class FooterAccountTest(unittest.TestCase):
             jobs.shutdown()
 
     def test_automatic_update_uses_footer_without_modal_prompt(self):
-        from app.ui.update_flow import check_update
+        from mihomehub.ui.update_flow import check_update
         info = ReleaseInfo('v999.0.0', 'https://github.com/example/project/releases/v999.0.0', 'New')
         class Checker(QObject):
             check_finished = Signal(object, object)
@@ -120,7 +119,7 @@ class FooterAccountTest(unittest.TestCase):
                 self.check_finished.emit(info, None)
         parent = QWidget()
         parent._on_update_available = Mock()
-        with patch('app.ui.update_flow.UpdateChecker', Checker), patch('app.ui.update_flow.prompt_new_version') as prompt:
+        with patch('mihomehub.ui.update_flow.UpdateChecker', Checker), patch('mihomehub.ui.update_flow.prompt_new_version') as prompt:
             check_update(parent, manual=False)
             parent._on_update_available.assert_called_once_with(info)
             prompt.assert_not_called()

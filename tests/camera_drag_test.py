@@ -6,7 +6,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from app.ui.camera_canvas import CameraCanvas
+from mihomehub.ui.camera_canvas import CameraCanvas
 
 
 class CameraDragTest(unittest.TestCase):

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 from PySide6.QtCore import QByteArray
 
-from app.ui.main_window import MainWindow, _WM_NCHITTEST, _WM_NCLBUTTONDBLCLK, _HTCAPTION
+from mihomehub.ui.main_window import MainWindow, _WM_NCHITTEST, _WM_NCLBUTTONDBLCLK, _HTCAPTION
 
 
 class WindowFrameTest(unittest.TestCase):

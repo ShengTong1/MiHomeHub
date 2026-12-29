@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 import requests
 from PySide6.QtWidgets import QApplication
-from app.core.jobs import JobExecutor
-from app.core.http_timeout import DEFAULT_TIMEOUT, TimeoutRequests, TimeoutSession
+from mihomehub.core.jobs import JobExecutor
+from mihomehub.core.http_timeout import DEFAULT_TIMEOUT, TimeoutRequests, TimeoutSession
 
 
 class RefreshQueueTest(unittest.TestCase):

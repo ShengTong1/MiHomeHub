@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from app import __version__
+from mihomehub import __version__
 
 BASE = 'https://songmanual.github.io/MijiaDeck/'
 REPO = 'https://github.com/Songmanual/MijiaDeck'
@@ -32,7 +32,7 @@ CONTENT = {
    ('只留下有用的快捷卡片','温湿度等已支持读数可直接展示。托盘清单按可用控制与读数筛选，支持排序、单列或双列和浮窗位置记忆。'),
   ],
   'steps_title':'完整解压，就可以开始。',
-  'steps':[('下载','从 GitHub 最新发布页下载 Windows x64 ZIP，选择程序包而不是 Source code。'),('运行','完整解压，打开 MijiaDeck.exe。保留 _internal 文件夹，不需要另装 Python 或 Java。'),('登录与控制','用米家 APP 扫码登录，按家庭和房间查看设备；单击托盘图标打开快捷浮窗，右键打开菜单。')],
+  'steps':[('下载','从 GitHub 最新发布页下载 Windows x64 ZIP，选择程序包而不是 Source code。'),('运行','完整解压，打开 MiHomeHub.exe。保留 _internal 文件夹，不需要另装 Python 或 Java。'),('登录与控制','用米家 APP 扫码登录，按家庭和房间查看设备；单击托盘图标打开快捷浮窗，右键打开菜单。')],
   'compat_title':'支持什么，边界也说清楚。',
   'compat':[
    ('系统','Windows 10 1903+ / Windows 11 x64。Win7、Win8 不支持；Win11 完整实机验证仍待补充。'),
@@ -71,11 +71,11 @@ CONTENT = {
    ('Remote camera previews','Compatible cameras have a separate preview window with quality selection, mute, fullscreen and drag-to-pan/tilt. Remote relay access does not require the same LAN. Experimental.'),
    ('XiaoAI speakers in your tray','Select a speaker, adjust volume, play, pause or skip tracks. Send text commands to that speaker without speaking aloud.'),
    ('Compact light controls','Brightness, color temperature and RGB controls appear only where supported. Use the Mi Home mobile app for advanced configuration.'),
-   ('Run existing scenes','Execute manual scenes already created in the Mi Home app. MijiaDeck does not create, edit or delete automations.'),
+   ('Run existing scenes','Execute manual scenes already created in the Mi Home mihomehub. MijiaDeck does not create, edit or delete automations.'),
    ('Useful quick-access cards','View supported temperature and humidity readings. Choose and reorder tray cards, select one or two columns and remember the popup position.'),
   ],
   'steps_title':'Download. Extract. Open.',
-  'steps':[('Download','Get the Windows x64 ZIP from the latest GitHub release. Choose the application archive, not Source code.'),('Open','Extract the complete archive and run MijiaDeck.exe. Keep the _internal folder. No separate Python or Java installation is needed.'),('Sign in','Scan the QR code with the Mi Home app. Click the tray icon for quick controls, or right-click it to open the menu.')],
+  'steps':[('Download','Get the Windows x64 ZIP from the latest GitHub release. Choose the application archive, not Source code.'),('Open','Extract the complete archive and run MiHomeHub.exe. Keep the _internal folder. No separate Python or Java installation is needed.'),('Sign in','Scan the QR code with the Mi Home mihomehub. Click the tray icon for quick controls, or right-click it to open the menu.')],
   'compat_title':'Capabilities, with clear boundaries.',
   'compat':[
    ('Windows','Windows 10 1903+ / Windows 11 x64. Windows 7/8 are unsupported. Full Windows 11 hardware testing is still pending.'),
@@ -138,7 +138,7 @@ def main():
     (docs/'assets').mkdir(exist_ok=True)
     (docs/'index.html').write_text(render('zh'),encoding='utf-8')
     (docs/'en/index.html').write_text(render('en'),encoding='utf-8')
-    (docs/'assets/logo.png').write_bytes((ROOT/'app/ui/icon.png').read_bytes())
+    (docs/'assets/logo.png').write_bytes((ROOT/'mihomehub/ui/icon.png').read_bytes())
     (docs/'.nojekyll').write_text('',encoding='utf-8')
     (docs/'sitemap.xml').write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{BASE}</loc></url><url><loc>{BASE}en/</loc></url></urlset>\n',encoding='utf-8')
     (docs/'robots.txt').write_text(f'User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n',encoding='utf-8')

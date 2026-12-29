@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
-from app.core import settings_store, tray_store
-from app.core.models import DeviceInfo
-from app.ui.main_window import MainWindow
-from app.ui.theme_service import apply_theme
+from mihomehub.core import settings_store, tray_store
+from mihomehub.core.models import DeviceInfo
+from mihomehub.ui.main_window import MainWindow
+from mihomehub.ui.theme_service import apply_theme
 from tools.render_demo_screenshots import DemoJobs, DemoTray
 
 
@@ -29,12 +29,12 @@ def main():
     output = ROOT.parents[1] / 'outputs/verification/speaker-examples'
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as temp, ExitStack() as stack:
-        stack.enter_context(patch('app.core._json_store.data_file', side_effect=lambda n: Path(temp) / n))
-        stack.enter_context(patch('app.core._json_store.data_dir', return_value=Path(temp)))
-        stack.enter_context(patch('app.core.availability.NetworkMonitor.check_now'))
-        stack.enter_context(patch('app.ui.main_window.MijiaService', return_value=Mock()))
-        stack.enter_context(patch('app.ui.main_window.JobExecutor', DemoJobs))
-        stack.enter_context(patch('app.ui.main_window.TrayController', DemoTray))
+        stack.enter_context(patch('mihomehub.core._json_store.data_file', side_effect=lambda n: Path(temp) / n))
+        stack.enter_context(patch('mihomehub.core._json_store.data_dir', return_value=Path(temp)))
+        stack.enter_context(patch('mihomehub.core.availability.NetworkMonitor.check_now'))
+        stack.enter_context(patch('mihomehub.ui.main_window.MijiaService', return_value=Mock()))
+        stack.enter_context(patch('mihomehub.ui.main_window.JobExecutor', DemoJobs))
+        stack.enter_context(patch('mihomehub.ui.main_window.TrayController', DemoTray))
         settings_store.set_theme_mode('light')
         settings_store.set_theme_color('blue')
         apply_theme('light', 'blue')

@@ -14,10 +14,10 @@ from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtGui import QFont, QFontDatabase, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
-from app.core.models import DeviceInfo
-from app.ui import main_window
-from app.ui.tray.quick_window import TrayQuickWindow
-from app.ui.theme_service import apply_theme
+from mihomehub.core.models import DeviceInfo
+from mihomehub.ui import main_window
+from mihomehub.ui.tray.quick_window import TrayQuickWindow
+from mihomehub.ui.theme_service import apply_theme
 
 
 class DemoJobs:
@@ -69,7 +69,7 @@ SAMPLES = [
 
 
 def render(mode, output):
-    from app.core import settings_store, tray_store
+    from mihomehub.core import settings_store, tray_store
     settings_store.set_theme_mode(mode)
     settings_store.set_theme_color('blue')
     devices = [DeviceInfo(f'demo-{i}', name, f'demo.{kind}.sample', '示例家庭', room, i != 23)
@@ -119,7 +119,7 @@ def render(mode, output):
 
 
 def render_camera(mode, output):
-    from app.ui.device_dialog import DeviceDetailDialog
+    from mihomehub.ui.device_dialog import DeviceDetailDialog
     apply_theme(mode, 'blue')
     device = DeviceInfo('demo-camera', '米家智能摄像机 · 示例',
                         'chuangmi.camera.029a02', '示例家庭', '示例客厅', True)
@@ -151,8 +151,8 @@ def render_camera(mode, output):
 
 
 def render_settings(mode, output):
-    from app.core import settings_store
-    from app.ui.settings_dialog import SettingsDialog
+    from mihomehub.core import settings_store
+    from mihomehub.ui.settings_dialog import SettingsDialog
     settings_store.set_theme_mode(mode)
     settings_store.set_theme_color('blue')
     apply_theme(mode, 'blue')
@@ -194,13 +194,13 @@ def main():
     output = ROOT / 'docs' / 'images'
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as temp, ExitStack() as stack:
-        stack.enter_context(patch('app.core._json_store.data_file',
+        stack.enter_context(patch('mihomehub.core._json_store.data_file',
                                   side_effect=lambda name: Path(temp) / name))
-        stack.enter_context(patch('app.core._json_store.data_dir', return_value=Path(temp)))
+        stack.enter_context(patch('mihomehub.core._json_store.data_dir', return_value=Path(temp)))
         stack.enter_context(patch.object(main_window, 'MijiaService', return_value=Mock()))
         stack.enter_context(patch.object(main_window, 'JobExecutor', DemoJobs))
         stack.enter_context(patch.object(main_window, 'TrayController', DemoTray))
-        stack.enter_context(patch('app.core.availability.NetworkMonitor.check_now'))
+        stack.enter_context(patch('mihomehub.core.availability.NetworkMonitor.check_now'))
         mode = sys.argv[sys.argv.index('--theme') + 1]
         if mode not in ('light', 'dark'):
             raise ValueError('Unknown screenshot theme')

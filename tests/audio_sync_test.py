@@ -9,7 +9,7 @@ import unittest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from app.ui.tray.audio_bar import _TrayAudioBar
+from mihomehub.ui.tray.audio_bar import _TrayAudioBar
 
 
 class Jobs:

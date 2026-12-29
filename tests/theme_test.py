@@ -2,8 +2,11 @@
 """浅色/深色主题回归测试（离屏运行）。"""
 import os
 import sys
+import tempfile
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+# 脚本式回归同样不能碰真实运行数据（假设备会写进 board.json / 缓存）
+os.environ.setdefault("MIJIADECK_DATA_DIR", tempfile.mkdtemp(prefix="mijiadeck-theme-"))
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog
@@ -12,15 +15,15 @@ app = QApplication([])
 
 # 测试禁写运行数据：假设备会经指标回写等路径泄漏进
 # devices_cache.json（曾污染真实运行数据），测试期一律禁写
-from app.core import cache as _device_cache
+from mihomehub.core import cache as _device_cache
 _device_cache.save = lambda *a, **k: None
 
-from app.core import settings_store, tray_store
-from app.core.models import DeviceInfo
-from app.core.service import MijiaService
-from app.core.jobs import JobExecutor
-from app.ui import si_theme
-from app.ui.theme_service import apply_theme, effective_theme
+from mihomehub.core import settings_store, tray_store
+from mihomehub.core.models import DeviceInfo
+from mihomehub.core.service import MijiaService
+from mihomehub.core.jobs import JobExecutor
+from mihomehub.ui import si_theme
+from mihomehub.ui.theme_service import apply_theme, effective_theme
 
 # ---------- 1. 调色板与 QSS 生成 ----------
 assert si_theme.build_qss()  # dark 默认
@@ -46,12 +49,13 @@ print("2. 设置存取 + 系统主题解析 OK")
 # ---------- 3. 启动浅色主题 + 主窗口渲染 ----------
 tray_store.save([])
 apply_theme("light")
+settings_store.set_theme_mode("light")  # ctor 会经 apply_app_bg 重应用 store 档位
 svc = MijiaService()
 jobs = JobExecutor()
 devs = [DeviceInfo(did=str(i), name=f"设备{i}", model="a.b.c", home_name="家",
                    room_name="客厅", online=(i % 2 == 0)) for i in range(4)]
 sys.path.insert(0, ".")
-from app.ui.main_window import MainWindow
+from mihomehub.ui.main_window import MainWindow
 
 win = MainWindow()
 win._apply_devices(devs)
@@ -60,7 +64,7 @@ app.processEvents()
 
 img = win.grab().toImage()
 bg = img.pixelColor(500, 18)
-assert bg.name().upper() == "#F6F8FB", f"浅色标题栏异常: {bg.name()}"
+assert bg.name().upper() == "#E9EFF6", f"浅色标题栏异常: {bg.name()}"
 card = next(iter(win._cards.values()))
 cimg = card.grab().toImage()
 cc = cimg.pixelColor(20, 10)
@@ -73,7 +77,7 @@ app.processEvents()
 assert si_theme.current_theme() == "dark"
 img = win.grab().toImage()
 bg = img.pixelColor(500, 18)
-assert bg.name().upper() == "#1E1F24", f"深色标题栏异常: {bg.name()}"
+assert bg.name().upper() == "#0B0F15", f"深色标题栏异常: {bg.name()}"
 card = next(iter(win._cards.values()))
 cimg = card.grab().toImage()
 cc = cimg.pixelColor(20, 10)
@@ -84,11 +88,13 @@ print("4. 切换深色重建 OK")
 win.apply_theme_mode("light")
 app.processEvents()
 img = win.grab().toImage()
-assert img.pixelColor(500, 18).name().upper() == "#F6F8FB"
+assert img.pixelColor(500, 18).name().upper() == "#E9EFF6"
 print("4b. 切回浅色 OK")
 
 # ---------- 5. 设置页：下拉预览 + 取消还原 ----------
-from app.ui.settings_dialog import SettingsDialog
+from mihomehub.ui.settings_dialog import SettingsDialog
+
+settings_store.set_theme_mode("dark")  # 恢复第 5 节依赖的 store 深色初始值
 
 dlg = SettingsDialog(win, devices=devs)
 assert dlg._theme_combo.currentText() == "深色模式"  # win 当前是 dark? 否——上面切回了 light
@@ -122,7 +128,7 @@ def run_dialog(dlg, name):
     assert not dlg.isVisible() and not escape["used"], name
 
 run_dialog(SettingsDialog(win, devices=devs), "SettingsDialog")
-from app.ui.tray import TrayManagerDialog
+from mihomehub.ui.tray import TrayManagerDialog
 run_dialog(TrayManagerDialog(devs), "TrayManagerDialog")
 print("6. 对话框淡出关闭回归 OK")
 
@@ -148,6 +154,7 @@ if win._tray is not None:
 print("7. 托盘整窗重建 + 自动恢复显示 OK")
 
 win._all_devices = []  # 关闭路径不保存假设备
+win._force_quit = True   # 绕开「隐藏到托盘」，走真正的退出清理
 win.close()
 jobs.shutdown()
 settings_store.set_theme_mode("system")

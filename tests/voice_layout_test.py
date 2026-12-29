@@ -5,8 +5,8 @@ import unittest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
-from app.ui.voice_fab import VoiceFab, BOTTOM_RESERVED_HEIGHT
-from app.ui.toast import Toast
+from mihomehub.ui.voice_fab import VoiceFab, BOTTOM_RESERVED_HEIGHT
+from mihomehub.ui.toast import Toast
 
 
 class VoiceLayoutTest(unittest.TestCase):

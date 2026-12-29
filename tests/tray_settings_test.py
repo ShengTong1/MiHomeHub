@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 import unittest
 from PySide6.QtWidgets import QApplication, QWidget
-from app.ui.tray.controller import TrayController
+from mihomehub.ui.tray.controller import TrayController
 
 
 class MainHost(QWidget):

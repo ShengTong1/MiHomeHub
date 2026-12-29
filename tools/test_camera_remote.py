@@ -8,8 +8,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl, qInstallMessageHandler
 from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
-from app.core.camera_preview import CameraPreviewError, CameraSession
-from app.core.service import MijiaService
+from mihomehub.core.camera_preview import CameraPreviewError, CameraSession
+from mihomehub.core.service import MijiaService
 
 
 def decode_frames(url):

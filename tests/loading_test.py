@@ -5,11 +5,11 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import threading
 import unittest
 from unittest.mock import Mock, patch
-from app import APP_NAME
-from app.core.service import MijiaService
-from app.ui.si_theme import SiColors
-from app.ui import si_theme
-from app.ui.theme_service import apply_theme
+from mihomehub import APP_NAME
+from mihomehub.core.service import MijiaService
+from mihomehub.ui.si_theme import SiColors
+from mihomehub.ui import si_theme
+from mihomehub.ui.theme_service import apply_theme
 from tests import availability_test as availability_fixture
 from tests.device_controls_test import Jobs
 from tools.test_light_controls import VirtualLightService
@@ -44,7 +44,7 @@ class LoadingTest(unittest.TestCase):
         self.fixture.app.setFont(self._original_font)
 
     def test_first_login_only_central_loading_waits_for_initial_states(self):
-        with patch('app.ui.main_window.device_cache.load', return_value=None):
+        with patch('mihomehub.ui.main_window.device_cache.load', return_value=None):
             self.window._startup_load()
         self.assertTrue(self.window._load_active)
         self.assertIs(self.window._content_stack.currentWidget(), self.window._loading_page)
@@ -73,12 +73,14 @@ class LoadingTest(unittest.TestCase):
         self.window._service.read_metrics.assert_not_called()
         while self.window._load_active and self.jobs.pending:
             self.jobs.finish()
-        self.window._service.read_metrics.assert_called_once_with([sensor.did])
+        self.window._service.read_metrics.assert_called_once()
+        # 只按“需要副标题的设备”批量读取；其它实参为外显/环境胶囊选项，属允许的扩展
+        self.assertEqual(self.window._service.read_metrics.call_args.args[0], [sensor.did])
         self.assertFalse(self.window._load_active)
 
     def test_cached_startup_refreshes_saved_power_before_dismissing_loading(self):
         device = self.window._service.device
-        with patch('app.ui.main_window.device_cache.load',
+        with patch('mihomehub.ui.main_window.device_cache.load',
                    return_value=([device], {device.did: False}, {})):
             self.window._startup_load()
         self.assertTrue(self.window._load_active)

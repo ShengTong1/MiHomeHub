@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QElapsedTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QWidget
-from app.core import settings_store
-from app.ui.tray.controller import TrayController
-from app.ui.tray_intro import start_with_tray_intro
+from mihomehub.core import settings_store
+from mihomehub.ui.tray.controller import TrayController
+from mihomehub.ui.tray_intro import start_with_tray_intro
 
 
 class TrayActivationTest(unittest.TestCase):
@@ -33,17 +33,41 @@ class TrayActivationTest(unittest.TestCase):
             controller._on_activated(reason)
             quick.show_near_tray.assert_called_once()
 
-    def test_adjustable_light_opens_inside_tray_without_hiding_it(self):
-        from app.core.models import DeviceInfo
+    def test_adjustable_light_opens_in_unified_main_control_page(self):
+        """灯也从托盘进入主窗口统一控制页，不再走快捷浮窗内嵌页。"""
+        from mihomehub.core.models import DeviceInfo
         controller, quick = self.controller()
         device = DeviceInfo('light', '灯泡', 'test.light.color', '', '', True,
                             light_features=['brightness', 'temperature'])
         controller._main = Mock()
         controller._main.devices.return_value = [device]
         controller._on_open_device(device.did)
-        quick.show_light_controls.assert_called_once_with(device)
-        quick.hide.assert_not_called()
-        controller._main._open_light_window.assert_not_called()
+        quick.show_light_controls.assert_not_called()
+        quick.hide.assert_called_once()
+        controller._main._on_open_device.assert_called_once_with(device.did)
+
+    def test_other_device_types_delegate_to_main_window(self):
+        """热水器/净化器等品类在托盘里点开，必须交给主窗口，不能静默无反应。"""
+        from mihomehub.core.models import DeviceInfo
+        controller, quick = self.controller()
+        heater = DeviceInfo('heater', '热水器', 'test.heater.v1', '', '', True)
+        controller._main = Mock()
+        controller._main.devices.return_value = [heater]
+        controller._on_open_device(heater.did)
+        controller._main._on_open_device.assert_called_once_with(heater.did)
+        quick.show_light_controls.assert_not_called()
+
+    def test_light_without_detail_features_delegates_instead_of_doing_nothing(self):
+        """灯没有亮度/色温详情时，托盘内嵌控制页会直接 return；必须走主窗兜底。"""
+        from mihomehub.core.models import DeviceInfo
+        controller, quick = self.controller()
+        light = DeviceInfo('light2', '灯', 'test.light.onoff', '', '', True)
+        controller._main = Mock()
+        controller._main.devices.return_value = [light]
+        controller._on_open_device(light.did)
+        quick.show_light_controls.assert_not_called()
+        quick.hide.assert_called_once()
+        controller._main._on_open_device.assert_called_once_with(light.did)
 
     def test_tray_uses_native_tooltip_without_hover_popup(self):
         window = QWidget()
@@ -52,6 +76,52 @@ class TrayActivationTest(unittest.TestCase):
             controller = TrayController(Mock(), Mock(), window)
         self.assertEqual(controller._tray.toolTip(), '单击图标打开浮窗控制设备')
         self.assertFalse(hasattr(controller, '_hover_timer'))
+        controller._tray.hide()
+        window.deleteLater()
+
+    def test_context_menu_has_board_submenu(self):
+        window = QWidget()
+        window._board_host = Mock()
+        with patch.object(TrayController, '_create_quick_window'), \
+             patch.object(QSystemTrayIcon, 'show'), \
+             patch('mihomehub.core.boards_store.boards', return_value=[]):
+            controller = TrayController(Mock(), Mock(), window)
+        menu = controller._tray.contextMenu()
+        subs = [a for a in menu.actions() if a.text() == '桌面卡片']
+        self.assertEqual(len(subs), 1)
+        self.assertIsNotNone(subs[0].menu())
+        controller._rebuild_board_menu()
+        texts = [a.text() for a in subs[0].menu().actions()]
+        self.assertIn('全部显示', texts)
+        self.assertIn('全部隐藏', texts)
+        self.assertIn('桌面管理…', texts)
+        controller._tray.hide()
+        window.deleteLater()
+
+    def test_board_submenu_toggles_one_board(self):
+        window = QWidget()
+
+        class _Host:
+            def __init__(self):
+                self.calls = []
+
+            def set_board_visible(self, bid, checked):
+                self.calls.append((bid, checked))
+
+            def apply_visibility(self):
+                pass
+
+        host = _Host()
+        window._board_host = host
+        with patch.object(TrayController, '_create_quick_window'), \
+             patch.object(QSystemTrayIcon, 'show'), \
+             patch('mihomehub.core.boards_store.boards',
+                   return_value=[{'id': 'b1', 'name': '客厅', 'enabled': True}]):
+            controller = TrayController(Mock(), Mock(), window)
+            controller._rebuild_board_menu()
+            acts = dict((a.text(), a) for a in controller._board_menu.actions())
+            acts['客厅'].setChecked(False)
+        self.assertEqual(host.calls, [('b1', False)])
         controller._tray.hide()
         window.deleteLater()
 
@@ -73,8 +143,8 @@ class TrayActivationTest(unittest.TestCase):
 
     def test_first_run_shows_main_and_guidance_before_starting_login_jobs(self):
         with TemporaryDirectory() as folder, \
-             patch('app.core._json_store.data_file', side_effect=lambda name: Path(folder) / name), \
-             patch('app.core._json_store.data_dir', return_value=Path(folder)):
+             patch('mihomehub.core._json_store.data_file', side_effect=lambda name: Path(folder) / name), \
+             patch('mihomehub.core._json_store.data_dir', return_value=Path(folder)):
             settings_store.set_start_minimized(True)
             self.assertFalse(settings_store.should_start_hidden())
             window = QWidget()
@@ -98,7 +168,7 @@ class TrayActivationTest(unittest.TestCase):
             window.deleteLater()
 
     def test_upgrade_shows_main_once_without_changing_tray_start_preference(self):
-        with TemporaryDirectory() as folder, patch('app.core._json_store.data_file',
+        with TemporaryDirectory() as folder, patch('mihomehub.core._json_store.data_file',
                 side_effect=lambda name: Path(folder)/name):
             settings_store.set_start_minimized(True)
             settings_store.set_tray_intro_seen(True)

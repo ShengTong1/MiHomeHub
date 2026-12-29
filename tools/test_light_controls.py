@@ -11,8 +11,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QObject, Signal, QTimer
-from app.core.models import DeviceDetail, DeviceInfo, PropInfo
-from app.core.service import MijiaService, ServiceError
+from mihomehub.core.models import DeviceDetail, DeviceInfo, PropInfo
+from mihomehub.core.service import MijiaService, ServiceError
 
 DEMO_DID = 'local-virtual-color-light'
 DEMO_PROPS = [
@@ -96,12 +96,12 @@ class LocalNetwork(QObject):
 
 def main():
     import run
-    from app.core import settings_store, tray_store, account_store
+    from mihomehub.core import settings_store, tray_store, account_store
     with TemporaryDirectory(prefix='MijiaDeck-light-test-') as folder, ExitStack() as stack:
-        stack.enter_context(patch('app.core._json_store.data_dir', return_value=Path(folder)))
-        stack.enter_context(patch('app.core._json_store.data_file', side_effect=lambda n: Path(folder) / n))
-        stack.enter_context(patch('app.ui.main_window.MijiaService', VirtualLightService))
-        stack.enter_context(patch('app.core.availability.NetworkMonitor', LocalNetwork))
+        stack.enter_context(patch('mihomehub.core._json_store.data_dir', return_value=Path(folder)))
+        stack.enter_context(patch('mihomehub.core._json_store.data_file', side_effect=lambda n: Path(folder) / n))
+        stack.enter_context(patch('mihomehub.ui.main_window.MijiaService', VirtualLightService))
+        stack.enter_context(patch('mihomehub.core.availability.NetworkMonitor', LocalNetwork))
         settings_store.set_check_update_enabled(False)
         settings_store.set_start_minimized(False)
         settings_store.set_tray_intro_seen(True)
@@ -116,7 +116,13 @@ def main():
             try:
                 assert [device.did for device in window.devices()] == [DEMO_DID]
                 assert not hasattr(window._service, '_api')
-                window._open_light_window(window.devices()[0])
+                # 独立灯页窗口（_open_light_window）已删：灯控面板现内嵌于
+                # 托盘快捷窗；此处直接构造对话框验证控件功能本身
+                from mihomehub.ui.light_controls import LightControlDialog
+                dialog = LightControlDialog(window._service, window._jobs,
+                                            window.devices()[0], None)
+                dialog.load()  # 异步填充 _props（真实路径 _open_light_window 亦如此）
+                window._light_windows = {DEMO_DID: dialog}
                 def verify():
                     try:
                         dialog = window._light_windows[DEMO_DID]

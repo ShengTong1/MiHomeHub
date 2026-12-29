@@ -8,8 +8,8 @@ from unittest.mock import Mock
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
-from app.ui.device_dialog import DeviceDetailDialog
-from app.ui.main_window import MainWindow
+from mihomehub.ui.device_dialog import DeviceDetailDialog
+from mihomehub.ui.main_window import MainWindow
 from tests.camera_preview_test import Jobs
 
 
@@ -62,7 +62,7 @@ class CameraWindowTest(unittest.TestCase):
             self.assertAlmostEqual(canvas.width()/canvas.height(), 16/9, delta=.02)
 
     def test_caption_controls_and_left_aligned_power(self):
-        from app.ui.window_caption import WindowCaption
+        from mihomehub.ui.window_caption import WindowCaption
         caption = self.window._title_bar
         self.assertIsInstance(caption, WindowCaption)
         camera = self.window._camera
@@ -81,7 +81,9 @@ class CameraWindowTest(unittest.TestCase):
         self.assertTrue(self.window.isMinimized())
         self.window.showNormal()
         QTest.mouseClick(caption.close_button, Qt.LeftButton)
-        QTest.qWait(140)
+        # 退场淡出动画 100ms + DeleteWhenStopped 收尾，负载高时 140ms
+        # 不够（全量跑套件时会偶发“关闭后仍可见”的假失败），放宽等待。
+        QTest.qWait(400)
         self.assertFalse(self.window.isVisible())
 
     def test_native_resize_edges_and_title_drag_exclude_power_button(self):
@@ -135,7 +137,7 @@ class CameraWindowTest(unittest.TestCase):
         camera = self.window._camera
         session = SimpleNamespace(cancelled=False, stop=Mock())
         self.service.prepare_camera_source = Mock(return_value='test-source')
-        with patch('app.ui.camera_preview.CameraSession', return_value=session):
+        with patch('mihomehub.ui.camera_preview.CameraSession', return_value=session):
             camera.start()
         prepare, _, _ = self.jobs.pending[-1]
         generation = camera._generation

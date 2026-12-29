@@ -11,16 +11,16 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget, QPushButton
-from app.core import tray_store
-from app.core.device_controls import (device_title, device_subtitle, has_device_details,
-    light_controls, prepare_device_cards)
-from app.core.models import DeviceInfo, PropInfo
-from app.core.service import ServiceError
-from app.ui.device_card import DeviceCard
-from app.ui.device_dialog import DeviceDetailDialog
-from app.ui.light_controls import LightControlDialog
-from app.ui.main_window import MainWindow
-from app.ui.tray.quick_window import TrayQuickWindow
+from mihomehub.core import tray_store
+from mihomehub.core.device_controls import (device_title, device_subtitle, has_device_details,
+    is_light, light_controls, prepare_device_cards)
+from mihomehub.core.models import DeviceInfo, PropInfo
+from mihomehub.core.service import ServiceError
+from mihomehub.ui.device_card import DeviceCard
+from mihomehub.ui.device_dialog import DeviceDetailDialog
+from mihomehub.ui.light_controls import LightControlDialog
+from mihomehub.ui.main_window import MainWindow
+from mihomehub.ui.tray.quick_window import TrayQuickWindow
 from tools.test_light_controls import VirtualLightService, DEMO_DID
 
 
@@ -52,8 +52,8 @@ class DeviceControlsTest(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         for target, kwargs in (
-            ('app.core._json_store.data_file', {'side_effect': lambda n: Path(self.temp.name) / n}),
-            ('app.core._json_store.data_dir', {'return_value': Path(self.temp.name)}),
+            ('mihomehub.core._json_store.data_file', {'side_effect': lambda n: Path(self.temp.name) / n}),
+            ('mihomehub.core._json_store.data_dir', {'return_value': Path(self.temp.name)}),
         ):
             p = patch(target, **kwargs)
             p.start()
@@ -140,9 +140,9 @@ class DeviceControlsTest(unittest.TestCase):
         self.assertIsNone(quick._light_control)
         self.assertTrue(pending._closed)
 
-    def test_adjustable_lights_have_led_tag_on_main_and_tray_cards(self):
-        from app.ui.light_corner_tag import LightCornerTag
+    def test_adjustable_lights_no_longer_show_led_corner_tag(self):
         from dataclasses import replace
+        from PySide6.QtWidgets import QWidget
         for features in ([], ['brightness'], ['temperature'], ['color']):
             light = replace(self.service.device, light_features=features)
             card = DeviceCard(light)
@@ -151,8 +151,8 @@ class DeviceControlsTest(unittest.TestCase):
             self.widgets.append(quick)
             row = quick._make_row(light)
             self.widgets.append(row)
-            self.assertEqual(card.findChild(LightCornerTag) is not None, bool(features))
-            self.assertEqual(row.findChild(LightCornerTag) is not None, bool(features))
+            self.assertIsNone(card.findChild(QWidget, 'lightCornerTag'))
+            self.assertIsNone(row.findChild(QWidget, 'lightCornerTag'))
 
     def test_panel_card_has_no_power_or_details_even_with_old_cached_state(self):
         parent, *_ = self.panel_devices()
@@ -169,7 +169,9 @@ class DeviceControlsTest(unittest.TestCase):
         card.open_requested.connect(opened)
         card.show()
         QTest.mouseClick(card, Qt.LeftButton, pos=QPoint(10, 10))
-        opened.assert_not_called()
+        # 面板卡没有整卡电源钮，但点空白区仍应进入详情；分路开关由各自
+        # 按钮消费，不会因为点击卡片空白区误切开关。
+        opened.assert_called_once_with(parent.did)
 
     def test_panel_unknown_temperature_is_omitted_and_unknown_channel_is_not_off(self):
         parent, *_ = self.panel_devices()
@@ -177,15 +179,24 @@ class DeviceControlsTest(unittest.TestCase):
         self.assertNotIn('温度', text)
         self.assertIn('状态待确认', text)
 
-    def test_split_switch_and_plain_light_cannot_open_generic_editor(self):
+    def test_split_switch_and_plain_light_route_to_generic_editor(self):
         devices = self.panel_devices()
         devices.append(DeviceInfo('lamp', '普通灯', 'test.light.basic', 'H', 'R', True))
         for device in devices:
             self.assertFalse(has_device_details(device))
+            # 摄像头专用壳拒绝非摄像头设备
             with self.assertRaises(ValueError):
                 DeviceDetailDialog(self.service, self.jobs, device)
-            window = SimpleNamespace(_all_devices=[device])
-            MainWindow._on_open_device(window, device.did)  # no dialog or cloud call
+            # 与 MiHome-Windows 一致：灯若有 light_features 才用专属灯窗，否则回退通用面板；
+            # 无 light_features 的灯（如 xiaomi.light.bar2）也走通用属性控制面板，不再被门槛挡掉。
+            opened = []
+            window = SimpleNamespace(
+                _all_devices=[device],
+                _open_generic_window=lambda d: opened.append(d.did),
+                _open_light_window=lambda d: opened.append('light:' + d.did),
+            )
+            MainWindow._on_open_device(window, device.did)  # no cloud call
+            self.assertEqual(opened, [device.did])  # 无 light_features → 回退通用面板
 
     def test_parent_can_be_added_to_tray_as_display_only(self):
         devices = self.panel_devices()
@@ -219,7 +230,7 @@ class DeviceControlsTest(unittest.TestCase):
         self.jobs.finish()
         self.assertEqual(self.service.values['brightness'], 80)
         self.jobs.finish()  # Read back the device's actual post-write state.
-        with patch('app.ui.light_controls.QColorDialog.getColor', return_value=QColor('#3366ff')):
+        with patch('mihomehub.ui.light_controls.QColorDialog.getColor', return_value=QColor('#3366ff')):
             dialog._choose_color()
         self.jobs.finish()
         self.assertEqual(self.service.values['color'], 0x3366ff)
@@ -244,7 +255,7 @@ class DeviceControlsTest(unittest.TestCase):
             self.assertFalse(dialog._color_button.isEnabled())
             for slider in dialog._sliders.values():
                 self.assertFalse(slider.isEnabled())
-            with patch('app.ui.light_controls.QColorDialog.getColor') as picker:
+            with patch('mihomehub.ui.light_controls.QColorDialog.getColor') as picker:
                 dialog._choose_color()
                 picker.assert_not_called()
             for name, value in (('brightness', 45), ('color-temperature', 3000), ('color', 0x3366ff)):
@@ -352,7 +363,7 @@ class DeviceControlsTest(unittest.TestCase):
             self.assertEqual(dialog.geometry(), initial)
 
     def test_overlay_isolated_with_real_theme_audio_and_rebuilt_cards(self):
-        from app.ui.si_theme import build_qss, current_theme, set_theme
+        from mihomehub.ui.si_theme import build_qss, current_theme, set_theme
         previous_theme, previous_qss = current_theme(), self.app.styleSheet()
         speaker = DeviceInfo('local-speaker', '测试音箱', 'xiaomi.wifispeaker.test',
                              '本地测试', '测试房间', True)
@@ -397,7 +408,7 @@ class DeviceControlsTest(unittest.TestCase):
             self.app.setStyleSheet(previous_qss)
 
     def test_repeated_light_close_clears_scrim_from_entire_tray_surface(self):
-        from app.ui.si_theme import SiColors, build_qss, current_theme, set_theme
+        from mihomehub.ui.si_theme import SiColors, build_qss, current_theme, set_theme
         previous_theme, previous_qss = current_theme(), self.app.styleSheet()
         try:
             for theme in ('light', 'dark'):
@@ -463,6 +474,14 @@ class DeviceControlsTest(unittest.TestCase):
         self.assertFalse(hasattr(self.service, '_api'))
         with self.assertRaises(ServiceError):
             self.service.set_power_state('real-device', True)
+
+    def test_device_info_exposes_cloud_name_for_workbench(self):
+        # 回归：WorkbenchPanel._default_name 读取 device.cloud_name；
+        # DeviceInfo 缺该字段会让详情面板 _apply_display_name 抛 AttributeError，
+        # 表现为"白板只有型号、无任何控件"。这里守护字段存在与默认值。
+        d = DeviceInfo('did', 'n', 'm', 'H', 'R', True)
+        self.assertTrue(hasattr(d, 'cloud_name'))
+        self.assertEqual(d.cloud_name, '')
 
 
 if __name__ == '__main__':
