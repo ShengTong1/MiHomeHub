@@ -18,7 +18,7 @@ from pathlib import Path
 _APP_DIR_NAME = "MiHomeHub"
 _LEGACY_APP_DIR_NAMES = ("MijiaDeck", "MiHome-Windows")
 # 旧版写在 exe 同目录的全部数据文件，发现即迁移
-_KNOWN_FILES = ("settings.json", "tray.json", "workbench.json", "devices_cache.json", "account_profiles.json")
+_KNOWN_FILES = ("settings.json", "tray.json", "workbench.json", "devices_cache.json", "account_profiles.json", "schedules.json")
 _migrated = False
 
 
@@ -83,7 +83,7 @@ def read_json(path: Path, default: dict) -> dict:
     return raw
 
 
-def write_json(path: Path, data: dict) -> None:
+def write_json(path: Path, data: dict, *, strict: bool = False) -> None:
     """原子写入：先写同目录临时文件再 os.replace，进程被杀不会留半截文件。
 
     OSError 会导致整份配置静默丢失（表现为设置/重命名重启后回退），
@@ -102,5 +102,7 @@ def write_json(path: Path, data: dict) -> None:
             return
         except OSError as err:
             if attempt == 2:
+                if strict:
+                    raise
                 print(f"[MiHomeHub] 写入 {path} 失败（配置可能未保存）: {err}",
                       file=sys.stderr)

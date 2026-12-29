@@ -229,6 +229,8 @@ class MainWindow(QMainWindow):
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(110)
         self._resize_timer.timeout.connect(self._on_resize_settled)
+        from mihomehub.ui.schedule_controller import ScheduleController
+        self._schedules = ScheduleController(self)
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(_POLL_INTERVAL_MS)
         self._poll_timer.timeout.connect(self._on_poll_tick)
@@ -359,6 +361,7 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(self._device_summary)
         top_bar.addStretch(1)
         self._more_menu = QMenu(self)
+        self._more_menu.addAction("定时任务").triggered.connect(self._schedules.show_dialog)
         act_diag = self._more_menu.addAction("设备诊断报告")
         act_diag.triggered.connect(self.show_device_diagnostics)
         act_update = self._more_menu.addAction("检查更新")
@@ -1134,6 +1137,7 @@ class MainWindow(QMainWindow):
         self._show_status(f'退出账号失败：{error}', 5000)
 
     def _account_signed_out(self):
+        self._schedules.timer.stop()
         self._logged_out = True
         self._all_devices = []
         self._presence_generation += 1
@@ -1213,6 +1217,7 @@ class MainWindow(QMainWindow):
         added, removed = self._diff_devices(devices)
         self._prepare_loading_states()
         self._apply_devices(devices)
+        self._schedules.start()
         device_cache.save(devices, self._known_power, self._metrics)
         self._set_refresh_busy(False)
         self._status_timer.stop()
@@ -3025,6 +3030,7 @@ class MainWindow(QMainWindow):
             from mihomehub import trim_working_set
             trim_working_set()
             return
+        self._schedules.timer.stop()
         # 真正退出
         if self._all_devices:
             device_cache.save(self._all_devices, self._known_power, self._metrics)

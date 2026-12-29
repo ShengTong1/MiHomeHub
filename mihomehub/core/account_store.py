@@ -5,7 +5,7 @@ import json
 import os
 from . import _json_store
 
-_FILES = ('tray.json', 'workbench.json')
+_FILES = ('tray.json', 'workbench.json', 'schedules.json')
 
 
 def _write(name, value):
@@ -28,7 +28,10 @@ def _snapshot():
 
 def _restore(profile):
     for name in _FILES:
-        _write(name, profile.get(name, {}))
+        value = profile.get(name, {})
+        if name == 'schedules.json' and not value:
+            value = {'version': 2, 'rules': []}
+        _write(name, value)
     _json_store.data_file('devices_cache.json').unlink(missing_ok=True)
 
 
