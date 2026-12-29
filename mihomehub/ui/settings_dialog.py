@@ -958,8 +958,6 @@ class SettingsDialog(OverlayDialog):
         color = QColor(bg)
         if not color.isValid():
             return
-        lum = (0.2126 * color.red() + 0.7152 * color.green()
-               + 0.0722 * color.blue()) / 255.0
         border = QColor("#000000")
         border.setAlpha(150)
         self._panel.setStyleSheet(

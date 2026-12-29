@@ -75,11 +75,11 @@ def build_room_menu(parent, entries, current, on_select):
         # 控件被点击时两者都发信号，_select_room 会执行两次（网格重建两次、
         # 淡入动画重放）。防抖 300ms 合并同一次点击的双路触发。
         _last_ts = [0.0]
-        def choose(checked=False, room=name):
+        def choose(checked=False, room=name, last_ts=_last_ts):
             now = time.monotonic()
-            if now - _last_ts[0] < 0.3:
+            if now - last_ts[0] < 0.3:
                 return
-            _last_ts[0] = now
+            last_ts[0] = now
             menu.close()
             on_select(room)
         row.clicked.connect(choose)

@@ -3,13 +3,14 @@
 
 from PySide6.QtCore import Qt, QTime
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
+    QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QStackedWidget,
     QTimeEdit, QVBoxLayout, QWidget,
 )
 
 from mihomehub.core.device_controls import supports_card_power
 from mihomehub.core.scheduler import DAILY, WEEKDAYS, Rule
+from .check_box import SiCheckBox
 from .si_theme import SiColors, primary_button_qss, secondary_button_qss
 
 WEEK = "一二三四五六日"
@@ -129,7 +130,7 @@ class ScheduleDialog(QDialog):
         self.custom = QWidget()
         row = QHBoxLayout(self.custom)
         row.setContentsMargins(0, 0, 0, 0)
-        self.days = [QCheckBox("周" + name) for name in WEEK]
+        self.days = [SiCheckBox("周" + name) for name in WEEK]
         for box in self.days:
             row.addWidget(box)
         form.addRow(self.custom)

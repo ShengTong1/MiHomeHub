@@ -79,6 +79,7 @@ class ScheduleController(QObject):
                 return
             if submitted and any(d is device for d in window._all_devices):
                 window._publish_power({rule.did: state})
+                window._refresh_control_detail(rule.did)
             if self.scheduler.rules.get(rule.id) is rule:
                 last = moment.date().isoformat() if submitted else rule.last_fired
                 try:

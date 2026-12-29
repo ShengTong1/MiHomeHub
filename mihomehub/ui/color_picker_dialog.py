@@ -9,7 +9,7 @@ HEX 输入、预设色板），但界面文案全部中文、去掉用不到的�
 与「添加到自定义颜色」等多余按钮，尺寸也更紧凑。
 """
 
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import (QColor, QLinearGradient,
                            QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout,
@@ -164,7 +164,7 @@ class CompactColorDialog(QDialog):
         self.setWindowTitle(title)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setModal(True)
-        self._color = QColor(current) if QColor.isValidColor(current) else QColor("#1E88E5")
+        self._color = QColor(current) if QColor(current).isValid() else QColor("#1E88E5")
         self._syncing = False
         self._build()
         self._apply_styles()
@@ -339,7 +339,7 @@ class CompactColorDialog(QDialog):
         text = self._hex_edit.text().strip()
         if not text.startswith("#"):
             text = "#" + text
-        if QColor.isValidColor(text):
+        if QColor(text).isValid():
             self._sync_from_color(QColor(text))
         else:
             self._hex_edit.setText(self._color.name().upper())

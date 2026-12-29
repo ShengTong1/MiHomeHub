@@ -40,7 +40,7 @@ import qtawesome as qta
 
 from mihomehub.core import cache as device_cache
 from mihomehub.core import icon_store
-from mihomehub.core.jobs import JobExecutor
+from mihomehub.core.jobs import JobExecutor, PRIORITY_CONTROL
 from mihomehub.core.models import DeviceInfo, is_speaker
 from mihomehub.core.device_controls import prepare_device_cards
 from mihomehub.core.service import MijiaService
@@ -58,7 +58,6 @@ from mihomehub.ui.tray import TrayController, TrayManagerDialog
 from mihomehub.ui.voice_fab import VoiceFab, BOTTOM_RESERVED_HEIGHT
 from mihomehub.ui.footer_bar import FooterBar
 from mihomehub.ui.settings_dialog import SettingsDialog
-from mihomehub.ui.widgets_board import WidgetsBoard
 from mihomehub.ui.board_manager import BoardManagerDialog
 from mihomehub.ui.board_list_dialog import BoardListDialog
 from mihomehub.ui.board_host import BoardHost
@@ -135,6 +134,8 @@ _APPEARANCE_BINDINGS: tuple[tuple[str, object], ...] = (
 
 class MainWindow(QMainWindow):
     _loading_progress = Signal(int, int, str)
+    _power_channel_changed = Signal(str)
+
     def __init__(self):
         super().__init__()
         self._init_services()
@@ -151,9 +152,9 @@ class MainWindow(QMainWindow):
         """服务与后台执行器。"""
         self._service = MijiaService()
         self._jobs = JobExecutor(self)
-        # 开关读写统一走可插拔传输层（M3a 重构）：默认仍为云 HTTP 轮询，
-        # 后续本地 MQTT 通道只需替换 transport，界面层不再直接碰 service
+        self._power_channel_changed.connect(self._on_power_channel_change, Qt.QueuedConnection)
         self._power_transport = self._build_power_transport()
+        self._jobs.on_worker_stop(self._power_transport.close)
 
     def _init_window(self) -> None:
         """窗口身份与框架标志。"""
@@ -550,14 +551,14 @@ class MainWindow(QMainWindow):
 
         每次实时读取宿主 self._service，保证测试/运行期替换 _service 后
         传输通道同步跟随（旧行为下界面直接调 self._service，无此耦合）。
-        后续本地 MQTT（M3b）在此返回优选通道并在不可用时回退到这里。
+        开关优先使用可用的本地 MQTT 通道，缺少数据时回退到云端。
         """
         from mihomehub.core.transports import build_default_transport
         transport = build_default_transport(lambda: self._service)
         # 通道切换（云轮询 <-> 本地 MQTT）时在底部状态栏告知用户当前通道
         cb = getattr(transport, "set_channel_change_callback", None)
         if cb is not None:
-            cb(self._on_power_channel_change)
+            cb(self._power_channel_changed.emit)
         return transport
 
     def _on_power_channel_change(self, name: str) -> None:
@@ -1096,7 +1097,11 @@ class MainWindow(QMainWindow):
         self.centralWidget().setEnabled(False)
         self._show_status('正在退出账号…', 0)
         self._jobs.cancel_pending()
-        self._jobs.submit(self._service.logout,
+        def logout():
+            self._power_transport.close()
+            self._service.logout()
+
+        self._jobs.submit(logout,
             on_success=lambda _: self._account_signed_out(),
             on_error=self._account_change_failed)
 
@@ -1793,13 +1798,15 @@ class MainWindow(QMainWindow):
     def _on_voice_command(self, text: str, source=None, home=None) -> None:
         from mihomehub.core.voice_command import CommandError, execute_command, parse_command
 
+        ticket = self._voice_ticket = getattr(self, "_voice_ticket", 0) + 1
+
         def notify(message):
-            if not shiboken6.isValid(self):
+            if not shiboken6.isValid(self) or ticket != self._voice_ticket:
                 return
             host = source if source is not None and shiboken6.isValid(source) else self
             Toast.info(host, message, 4000)
 
-        if self._access_state() != 'ready' or (self._load_active and self._load_full_page):
+        if self._account_transition or self._access_state() != 'ready' or (self._load_active and self._load_full_page):
             notify("当前无法控制设备，请检查登录和网络状态")
             return
         room = None
@@ -1815,8 +1822,8 @@ class MainWindow(QMainWindow):
         service = self._service
 
         def current():
-            return (self._service is service and self._access_state() == 'ready'
-                    and any(d is command.device for d in self._all_devices))
+            return (self._service is service and not self._account_transition
+                    and self._access_state() == 'ready' and any(d is command.device for d in self._all_devices))
 
         def run():
             if not current():
@@ -1828,9 +1835,17 @@ class MainWindow(QMainWindow):
                 message, state = result
                 if command.kind == 'power':
                     self._publish_power({command.device.did: state})
+                self._refresh_control_detail(command.device.did)
                 notify(message)
 
-        self._jobs.submit(run, on_success=done, on_error=lambda e: notify(f"执行失败：{e}"))
+        notify(f"正在执行「{command.device.name}」的指令…")
+        self._jobs.submit(run, on_success=done, priority=PRIORITY_CONTROL,
+                          on_error=lambda e: notify(f"执行失败：{e}"))
+
+    def _refresh_control_detail(self, did):
+        dialog = getattr(self, "_generic_windows", {}).get(did)
+        if dialog is not None and shiboken6.isValid(dialog) and dialog.isVisible():
+            dialog.panel._reload_readings(force=True)
 
     def _update_count_label(self) -> None:
         subset = self._visible_devices() if self._current_home == _ALL_HOMES else [

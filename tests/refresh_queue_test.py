@@ -10,6 +10,16 @@ from mihomehub.core.http_timeout import DEFAULT_TIMEOUT, TimeoutRequests, Timeou
 
 
 class RefreshQueueTest(unittest.TestCase):
+    def test_cleanup_runs_once_on_worker(self):
+        app = QApplication.instance() or QApplication([])
+        jobs = JobExecutor()
+        threads = []
+        jobs.on_worker_stop(lambda: threads.append(threading.get_ident()))
+        jobs.shutdown()
+        jobs.shutdown()
+        self.assertEqual(len(threads), 1)
+        self.assertNotEqual(threads[0], threading.get_ident())
+
     def test_refresh_runs_before_queued_decoration_without_parallel_session_use(self):
         app = QApplication.instance() or QApplication([])
         jobs = JobExecutor()

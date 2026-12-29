@@ -1,5 +1,5 @@
 # ============================================
-# MiHome-Windows .gitignore
+# MiHomeHub .gitignore
 # ============================================
 
 # ---- 虚拟环境 ----
@@ -22,7 +22,7 @@ build_nuitka/
 build-source-check.json
 *.spec
 
-# ---- IDE / 编辑�?----
+# ---- IDE / 编辑器 ----
 .vscode/
 .idea/
 *.swp
@@ -35,7 +35,7 @@ Thumbs.db
 desktop.ini
 
 # ---- 项目特定：认证与缓存 ----
-# 扫码登录后的认证文件包含账号凭据，绝不提�?
+# 扫码登录后的认证文件包含账号凭据，绝不提交
 auth.json
 
 # 本地设备缓存（包含设备列表、token 等）
@@ -46,12 +46,13 @@ devices_cache.json
 device_icons.json
 /icons/
 
-# 用户个性化配置（每个人不同�?
+# 用户个性化配置（每个人不同）
 tray.json
 workbench.json
 settings.json
-# 原子写的临时残留（正常流程会�?os.replace 消费�?
+# 原子写的临时残留（正常流程会被 os.replace 消费）
 *.json.tmp
+*.json.*.tmp
 
 # ---- 日志 ----
 *.log
@@ -62,7 +63,7 @@ tools/camera_relay/camera-relay.jar
 tools/camera_relay/runtime/
 tools/camera_relay/UPSTREAM-README.md
 
-# ---- 测试覆盖�?----
+# ---- 测试覆盖率 ----
 .coverage
 htmlcov/
 .pytest_cache/

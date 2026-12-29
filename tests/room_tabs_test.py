@@ -45,7 +45,9 @@ class RoomTabsTest(unittest.TestCase):
         menu = build_room_menu(None, [('场景', None), ('全屋', 29), ('办公室', 8)], '全屋', selected.append)
         self.assertEqual([a.data() for a in menu.actions()], [('场景', None), ('全屋', 29), ('办公室', 8)])
         QTest.mouseClick(menu.actions()[2].defaultWidget(), Qt.LeftButton)
-        self.assertEqual(selected, ['办公室'])
+        menu.actions()[2].trigger()
+        menu.actions()[1].trigger()
+        self.assertEqual(selected, ['办公室', '全屋'])
         self.assertTrue(menu.windowFlags() & Qt.NoDropShadowWindowHint)
         menu.deleteLater()
 

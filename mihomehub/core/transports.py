@@ -234,10 +234,12 @@ class MqttTransport(PowerTransport):
     def _mark_failure(self) -> None:
         self._fail_streak += 1
         self._last_failure_at = time.monotonic()
+        self._disconnect()
+
+    def _disconnect(self):
         # 旧客户端要显式断开：只把引用置 None 会留下仍在跑的 paho
         # 网络线程和 socket，反复失败时越积越多
         client, self._client = self._client, None
-        self._subscribed.clear()
         if client is not None:
             try:
                 client.loop_stop()
@@ -247,6 +249,9 @@ class MqttTransport(PowerTransport):
                 client.disconnect()
             except Exception:  # noqa: BLE001
                 pass
+
+        self._subscribed.clear()
+        self._cache.clear()
 
     def _mark_success(self) -> None:
         self._fail_streak = 0
@@ -271,6 +276,7 @@ class MqttTransport(PowerTransport):
                 return None
             try:
                 client = mqtt.Client(client_id=gw.username or "mihome-win")
+                self._client = client  # 超时或认证失败也由 _mark_failure 停止网络线程
                 if gw.use_tls:
                     client.tls_set(ca_certs=gw.ca_cert)
                 if gw.username:
@@ -293,7 +299,6 @@ class MqttTransport(PowerTransport):
                 self._mark_failure()
                 return None
             self._gw = gw
-            self._client = client
             # 订阅：连上后订阅所有目标设备的状态 topic，推送经 on_message
             # 回填 self._cache，read_states 即可零网络命中。真机段在此挂
             # 真实 on_connect/on_message 回调；骨架先接自维护回调，broker
@@ -362,8 +367,10 @@ class MqttTransport(PowerTransport):
         if client is None:
             raise TransportUnavailable("本地 MQTT 通道不可用")
         try:
-            client.publish(_TOPIC_CONTROL.format(did=did),
-                           payload="on" if state else "off", qos=0)
+            result = client.publish(_TOPIC_CONTROL.format(did=did),
+                                    payload="on" if state else "off", qos=0)
+            if result.rc != 0:
+                raise TransportUnavailable(f"MQTT 发布失败：{result.rc}")
             self._cache[did] = state
         except Exception as exc:  # noqa: BLE001
             self._mark_failure()
@@ -385,14 +392,10 @@ class MqttTransport(PowerTransport):
 
     def close(self) -> None:
         with self._lock:
-            if self._client is not None:
-                try:
-                    self._client.loop_stop()
-                    self._client.disconnect()
-                except Exception:  # noqa: BLE001
-                    pass
-            self._client = None
-            self._subscribed.clear()
+            self._disconnect()
+            self._fail_streak = 0
+            self._pending_subs.clear()
+            self._gw = None
 
 
 class TransportUnavailable(Exception):

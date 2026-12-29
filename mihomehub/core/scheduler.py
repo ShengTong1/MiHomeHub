@@ -87,7 +87,9 @@ class Scheduler:
                 raise ValueError
             for raw in data["rules"]:
                 rule = _parse(raw, today or date.today(), data["version"] == 1)
-                self.rules.setdefault(rule.id, rule)
+                if rule.id in self.rules:
+                    raise ValueError("定时任务标识重复")
+                self.rules[rule.id] = rule
         except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError):
             self.rules.clear()
             self.error = "无法读取 schedules.json，请检查文件格式和权限。"

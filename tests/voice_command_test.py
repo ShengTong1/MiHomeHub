@@ -119,6 +119,16 @@ def test_missing_reading_and_no_write_permission():
     service.write_prop.assert_not_called()
 
 
+@pytest.mark.parametrize("first", [True, None])
+def test_delayed_power_confirmation_only_retries_read(first):
+    service = fake_service()
+    service.power_state.side_effect = [first, False]
+    msg, state = execute_command(parse_command("关闭挂灯", DEVICES), service)
+    assert "已确认" in msg and state is False
+    assert service.mock_calls == [
+        call.set_power_state("light", False), call.power_state("light"), call.power_state("light")]
+
+
 def test_gateway_acceptance_is_not_confirmation():
     service = fake_service()
     cmd = parse_command("关闭挂灯", DEVICES)
@@ -156,3 +166,36 @@ def test_no_speaker_requests_even_with_cached_device(model, spec):
         {"did": "s", "model": model, "spec_type": spec, "localip": "192.0.2.1"}]
     svc._api.get_shared_devices_list.return_value = []
     assert svc.gateway_candidates() == []
+
+
+def test_literal_name_wins_over_synthetic_alias_and_room_conflict_is_rejected():
+    product = replace(LIGHT, did="b", name="显示器挂灯2", room_name="客厅")
+    assert parse_command("打开桌面显示器挂灯", [LIGHT, product], room="客厅").device is LIGHT
+    literal = replace(LIGHT, name="客厅显示器挂灯2")
+    with pytest.raises(CommandError, match="多台"):
+        parse_command("关闭客厅显示器挂灯2", [literal, product], room="卧室")
+
+
+@pytest.mark.parametrize("bounds", [(1, 100, 0.5), (1, float("nan"), 1), (-1, 0, 1)])
+def test_invalid_brightness_spec_never_writes(bounds):
+    service = fake_service()
+    service.device_detail("light").props[0].range = bounds
+    with pytest.raises(CommandError):
+        execute_command(parse_command("挂灯亮度50%", DEVICES), service)
+    service.write_prop.assert_not_called()
+
+
+def test_boolean_is_not_numeric_readback():
+    service = fake_service()
+    service.read_props.side_effect = lambda *_: {"brightness": True}
+    msg, _ = execute_command(parse_command("挂灯亮度1%", DEVICES), service)
+    assert "尚未确认" in msg
+
+
+def test_multiple_light_channels_do_not_guess_brightness():
+    service = fake_service()
+    props = service.device_detail("light").props
+    props.append(replace(props[0], name="brightness-2"))
+    with pytest.raises(CommandError):
+        execute_command(parse_command("挂灯亮度50%", DEVICES), service)
+    service.write_prop.assert_not_called()

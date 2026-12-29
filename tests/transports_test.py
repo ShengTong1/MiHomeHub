@@ -8,7 +8,7 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from mihomehub.core.transports import (
     PowerTransport, PollingTransport, build_default_transport,
@@ -125,6 +125,31 @@ class ServiceGatewayLocatorTest(unittest.TestCase):
 
 
 class MqttPushTest(unittest.TestCase):
+    def test_timeout_stops_client_before_fallback(self):
+        client = Mock()
+        api = SimpleNamespace(Client=Mock(return_value=client))
+        mqtt = SimpleNamespace(client=api)
+        modules = {"paho": SimpleNamespace(mqtt=mqtt), "paho.mqtt": mqtt, "paho.mqtt.client": api}
+        t = MqttTransport(_FixedGateway(GatewayInfo(host="test.invalid")), connect_timeout=0)
+        with patch.dict("sys.modules", modules):
+            self.assertFalse(t.available)
+        client.loop_stop.assert_called_once()
+        client.disconnect.assert_called_once()
+        self.assertIsNone(t._client)
+
+    def test_publish_failure_does_not_cache_success_and_close_forgets_account(self):
+        t = MqttTransport(_NoGateway())
+        t._client = Mock()
+        t._client.publish.return_value.rc = 4
+        t._pending_subs.add("a")
+        t.update_from_push("a", False)
+        with self.assertRaises(TransportUnavailable):
+            t.write_state("a", True)
+        self.assertFalse(t._cache)
+        t.update_from_push("a", True)
+        t.close()
+        self.assertFalse(t._cache or t._pending_subs or t._subscribed or t._cooling())
+
     def test_on_message_updates_cache_and_reads_hit_cache(self):
         t = MqttTransport(_NoGateway())
         t._cache["a"] = None

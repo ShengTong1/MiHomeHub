@@ -150,6 +150,25 @@ class AvailabilityTest(unittest.TestCase):
             QTest.keyClick(edit, Qt.Key_Return)
             jobs.submit.assert_not_called()
 
+    def test_voice_feedback_tracks_latest_request_and_blocks_logout(self):
+        from mihomehub.core.jobs import PRIORITY_CONTROL
+        self.window._logged_out = self.window._load_active = self.window._reconnecting = False
+        self.window._all_devices = [self.light]
+        with patch("mihomehub.ui.main_window.Toast.info") as notify:
+            self.window._on_voice_command("打开Light")
+            task = self.window._jobs.submit.call_args
+            self.assertEqual(task.kwargs["priority"], PRIORITY_CONTROL)
+            self.assertIn("正在执行", notify.call_args.args[1])
+            self.window._on_voice_command("播放音乐")
+            notify.reset_mock()
+            task.kwargs["on_success"](("打开成功", True))
+            notify.assert_not_called()
+            self.assertTrue(self.window._known_power["light"])
+            self.window._account_transition = True
+            with self.assertRaisesRegex(ValueError, "账号"):
+                task.args[0]()
+            self.window._service.set_power_state.assert_not_called()
+
     def test_account_switch_discards_queued_command(self):
         self.window._logged_out = self.window._load_active = self.window._reconnecting = False
         self.window._all_devices = [self.light]

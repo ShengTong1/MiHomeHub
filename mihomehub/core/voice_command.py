@@ -81,10 +81,10 @@ def _intent(t):
 
 def _match(target, d):
     names = {_key(d.name), _key(d.cloud_name), _key(d.model)} - {""}
-    if "显示器挂灯" in _key(d.name + d.cloud_name) and is_light(d):
-        names.add("桌面显示器挂灯")
+    # 用户填写的完整名称优先于产品别名，别名不能抢占另一台设备的名称。
     if target in names:
-        return 4
+        return 5
+    alias = "桌面显示器挂灯" if is_light(d) and any("显示器挂灯" in n for n in names) else None
     room = _key(d.room_name)
     home = _key(d.home_name)
     score = 0
@@ -95,7 +95,9 @@ def _match(target, d):
         if not part:
             continue
         if part in names:
-            return 4
+            return 5
+        if part == alias:
+            score = max(score, 4)
         if any(part in name for name in names if name != _key(d.model)) or (
                 len(part) >= 3 and part in _key(d.model)):
             score = max(score, 3 if prefix else 1)
@@ -115,7 +117,9 @@ def parse_command(text, devices, *, home=None, room=None):
     if not best:
         raise CommandError("未找到设备，请检查名称或当前家庭")
     matches = [d for d, score in scores if score == best]
-    if len(matches) > 1 and room:
+    # 完整名称与另一台的“房间 + 名称”冲突时，不可由当前标签静默改写目标。
+    explicit = any(_key(d.room_name) and target.startswith(_key(d.room_name)) for d in matches)
+    if len(matches) > 1 and room and not explicit:
         matches = [d for d in matches if d.room_name == room] or matches
     if len(matches) != 1:
         choices = "、".join(f"{d.room_name}{d.name}" for d in matches[:3])
@@ -151,7 +155,9 @@ def _numeric_value(cmd, prop, service):
         raise CommandError("设备未提供可用的调节范围")
     low, high, *steps = prop.range
     step = steps[0] if steps else 1
-    if step <= 0 or low >= high:
+    if (any(type(x) not in (int, float) or not isfinite(x) for x in (low, high, step))
+            or step <= 0 or low >= high or (cmd.kind == "brightness" and high <= 0)
+            or (prop.type != "float" and any(int(x) != x for x in (low, high, step)))):
         raise CommandError("设备调节范围无效")
     value = cmd.value
     if cmd.kind == "brightness":
@@ -211,8 +217,11 @@ def execute_command(cmd, service):
             return service.read_props(d.did, [prop.name]).get(prop.name) if prop.readable else None
     try:
         actual = read()
+        # 网关刚接受开关写入时可能仍回旧状态。仅补读一次，绝不重发控制。
+        if kind == "power" and actual is not expected and d.online is True:
+            actual = read()
     except Exception:
         actual = None
-    if actual == expected and (kind != "power" or type(actual) is bool):
+    if actual == expected and (type(actual) is bool) == (kind == "power"):
         return f"已确认「{d.name}」{label}", actual if kind == "power" else None
     return f"已提交「{d.name}」{label}，状态尚未确认", None

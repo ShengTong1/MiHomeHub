@@ -95,6 +95,17 @@ def test_invalid_file_preserved(scheduler, field, value):
     assert scheduler.path.read_text() == payload
 
 
+def test_duplicate_rule_ids_cannot_silently_overwrite_tasks(scheduler):
+    scheduler.put(Rule.create("lamp", "00:00", "off", now=FRIDAY))
+    data = json.loads(scheduler.path.read_text())
+    data["rules"].append(dict(data["rules"][0], action="on"))
+    payload = json.dumps(data)
+    scheduler.path.write_text(payload)
+    loaded = Scheduler(scheduler.path)
+    assert loaded.error and loaded.tick(SATURDAY) == ([], [])
+    assert scheduler.path.read_text() == payload
+
+
 def test_no_command_if_cannot_record(scheduler):
     rule = Rule.create("lamp", "00:00", "on", now=FRIDAY)
     scheduler.put(rule)

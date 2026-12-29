@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Common, user-facing card roles; no editable raw MIoT property lists."""
+from math import isfinite
 import re
 
 from .models import is_speaker
@@ -117,19 +118,31 @@ def light_property_kind(name):
 def light_controls(props):
     """Only expose supported, writable everyday light controls."""
     selected = {}
+    ambiguous = set()
     for prop in props:
         kind = light_property_kind(prop.name)
         if not kind or not prop.writable or prop.type not in ('uint', 'int', 'float'):
             continue
-        if kind != 'color' and (not prop.range or len(prop.range) < 2 or prop.range[0] >= prop.range[1]):
+        if prop.range:
+            if (len(prop.range) < 2 or any(type(v) not in (int, float) or not isfinite(v)
+                                            for v in prop.range[:3])
+                    or prop.range[0] >= prop.range[1]
+                    or (len(prop.range) >= 3 and prop.range[2] <= 0)):
+                continue
+        elif kind != 'color':
+            continue
+        if kind == 'brightness' and prop.range[1] <= 0:
             continue
         if kind == 'color' and prop.type not in ('uint', 'int'):
             continue
         if kind == 'color' and (prop.value_list or (prop.range and (
                 prop.range[0] > 0 or prop.range[1] < 0xffffff))):
             continue
-        selected.setdefault(kind, prop)
-    return selected
+        if kind in selected:
+            ambiguous.add(kind)
+        selected[kind] = prop
+    # 同一设备可能带主灯和背光，通用指令不能猜测用户想调哪一路。
+    return {k: p for k, p in selected.items() if k not in ambiguous}
 
 
 def panel_status(device, states):

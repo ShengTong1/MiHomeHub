@@ -16,7 +16,7 @@ import weakref
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
-from PySide6.QtCore import QCoreApplication, QObject, QThread, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QThread, Signal, Qt
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,7 @@ class JobExecutor(QObject):
 
     # 回调先发信号、由主线程槽执行，保证 UI 操作永远在主线程
     _succeeded = Signal(object, object)  # (on_success, 结果)
+    _stopping = Signal()
     _failed = Signal(object, Exception)  # (on_error, 异常)
 
     def __init__(self, parent=None):
@@ -73,6 +74,10 @@ class JobExecutor(QObject):
                 obj.shutdown()
 
         atexit.register(_atexit_shutdown)
+
+    def on_worker_stop(self, cleanup) -> None:
+        """在串行队列停止且工作线程尚未退出时清理连接。"""
+        self._stopping.connect(cleanup, Qt.ConnectionType.DirectConnection)
 
     def submit(
         self,
@@ -124,6 +129,7 @@ class JobExecutor(QObject):
                 # 毒丸：关闭后仍有竞态窗口压入的任务（submit 检查
                 # _closed 与 shutdown 置位之间），逐个按失败回调回收，
                 # 避免提交方静默挂起
+                self._stopping.emit()
                 self._drain_closed_tasks()
                 return
             try:

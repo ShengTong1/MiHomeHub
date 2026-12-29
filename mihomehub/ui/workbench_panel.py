@@ -556,7 +556,7 @@ class WorkbenchPanel(QWidget):
             else:
                 rw_tag = "不可读"
             parts = [rw_tag, type_zh.get(p.type, "属性")]
-            if p.range:
+            if p.range and len(p.range) >= 2:
                 parts.append(f"范围 {p.range[0]}-{p.range[1]}")
             if p.value_list:
                 parts.append(f"{len(p.value_list)} 选项")
@@ -590,12 +590,10 @@ class WorkbenchPanel(QWidget):
                     # 用中文标题的 master 覆盖
                     sec = GroupSection(km, cn_members, cn_master,
                         write=lambda prop, value: self._write(prop, prop.name, value))
-                    sec.set_master_write(lambda state, m=cn_master: self._write(m, m.name, state))
+                    sec.set_master_write(lambda state: self._write(cn_master, cn_master.name, state))
                     self._sections[ma.name] = sec
-                    for p in mem:
-                        if p is not ma:
-                            # 刷新链路用原始 prop 名，但 section 已注册 master 名即可
-                            pass
+                    for child in sec._children:
+                        self._sections[child.prop.name] = child
                     return sec
                 self._module_builders[key] = _mk_group
             else:
@@ -1020,10 +1018,21 @@ class WorkbenchPanel(QWidget):
         self._cooldown[name] = now + 3.0
         self._last_written[name] = value
         self._last_written_time[name] = now
+
+        def failed(error):
+            if not shiboken6.isValid(self) or self._current_did != did:
+                return
+            if self._last_written_time.get(name) == now:
+                self._cooldown.pop(name, None)
+                self._last_written.pop(name, None)
+                self._last_written_time.pop(name, None)
+                self._read_single(prop, name, did)
+            self._on_write_error(error)
+
         self._jobs.submit(
             lambda: self._service.write_prop(did, name, value),
             on_success=lambda _: QTimer.singleShot(3000, self, lambda: self._read_single(prop, name, did)),
-            on_error=self._on_write_error,
+            on_error=failed,
         )
 
     def _on_write_error(self, error: Exception) -> None:

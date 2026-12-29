@@ -12,6 +12,8 @@
 在详情页滚动浏览时误改数值。写入时机：拖动只预览，松手才下发。
 """
 
+from decimal import Decimal
+from math import floor, isfinite
 from typing import Any, Callable
 
 from PySide6.QtCore import QRect, QSize, Qt
@@ -44,6 +46,8 @@ from mihomehub.ui.si_theme import (
 # 常见传感器/统计属性的展示单位，命中则给只读值加上单位后缀
 _PROP_UNITS: dict[str, str] = {
     "temperature": "°C",
+    "target-temperature": " ℃",
+    "color-temperature": " K",
     "relative-humidity": "%",
     "humidity": "%",
     "battery-level": "%",
@@ -161,6 +165,14 @@ class _NoWheelSlider(SiSlider):
 
     def wheelEvent(self, event) -> None:  # noqa: N802 (Qt 命名约定)
         event.ignore()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            super().mouseReleaseEvent(event)
 
     def _drawThumbRect(self, painter, rect) -> None:  # noqa: N802
         super()._drawThumbRect(painter, rect)
@@ -318,7 +330,7 @@ class SliderSection(QFrame):
             # 个别设备返回二元 range（min, max），兜底补步长 1
             low, high = _range[0], _range[1] if len(_range) > 1 else _range[0]
             step = 1
-        self._decimals = 0 if prop.type != "float" else _decimals_of(step)
+        self._decimals = 0 if prop.type != "float" else max(_decimals_of(low), _decimals_of(step))
 
         title_row = QHBoxLayout()
         title_row.addWidget(_section_title(prop.desc))
@@ -331,7 +343,13 @@ class SliderSection(QFrame):
         title_host.setLayout(title_row)
 
         self._slider = _make_slider()
-        self._slider.setRange(int(low), int(high))
+        # SiSlider 只接受整数位置，位置表示从最小值起的步数。
+        self._low, self._step = low, step
+        self._unit = _PROP_UNITS.get(prop.name, "")
+        if prop.name == "brightness" and high == 100:
+            self._unit = "%"
+        self._slider.setRange(0, _slider_steps(prop))
+        self._slider.setToolTipConvertionFunc(lambda pos: self._format(self._value(pos)))
         # 拖动过程只预览，松手才下发，避免一次拖动连发几十条指令
         self._slider.valueChanged.connect(self._on_preview)
         self._slider.sliderReleased.connect(self._commit)
@@ -344,23 +362,27 @@ class SliderSection(QFrame):
         self.setMinimumHeight(104)
         self._value_label.setText("—")
 
+    def _value(self, pos):
+        value = self._low + self._step * pos
+        return round(value, self._decimals) if self.prop.type == "float" else int(value)
+
+    def _format(self, value):
+        return f"{value:.{self._decimals}f}{self._unit}"
+
     def _on_preview(self, value: int) -> None:
-        self._update_value_text(value)
+        self._value_label.setText(self._format(self._value(value)))
 
     def _commit(self) -> None:
-        self._write(self._slider.value())
-
-    def _update_value_text(self, value: Any) -> None:
-        if self._decimals:
-            self._value_label.setText(f"{float(value):.{self._decimals}f}")
-        else:
-            self._value_label.setText(str(value))
+        self._write(self._value(self._slider.value()))
 
     def refresh_value(self, value: Any) -> None:
         # blockSignals 会同时挡掉 siui 内部的进度动画同步，
         # 因此设值后手动调用其内部回调让轨道视觉跟随真实值
         try:
-            n = int(value)
+            value = float(value)
+            n = round((value - self._low) / self._step)
+            if not self._low <= value <= self.prop.range[1]:
+                raise ValueError
         except (TypeError, ValueError, OverflowError):
             self._value_label.setText("—")
             return
@@ -370,7 +392,7 @@ class SliderSection(QFrame):
             self._slider._onValueChanged(n)
         finally:
             self._slider.blockSignals(False)
-        self._update_value_text(value)
+        self._value_label.setText(self._format(value))
 
 
 class EnumGridSection(QFrame):
@@ -660,7 +682,8 @@ class GroupSection(QFrame):
             )
             self._children.append(child)
             lay.addWidget(child)
-        # 初始化时不禁用子控件，等待 refresh_value 同步真实状态
+        if master.readable:
+            self.refresh_value(None)
 
     def _on_master_changed(self, state: bool) -> None:
         self._set_children_enabled(state)
@@ -701,6 +724,23 @@ class GroupSection(QFrame):
         self._set_children_enabled(state)
 
 
+def _slider_steps(prop):
+    bounds = prop.range
+    if not bounds or len(bounds) < 2:
+        return 0
+    low, high = bounds[:2]
+    step = bounds[2] if len(bounds) > 2 else 1
+    try:
+        if any(type(x) not in (int, float) or not isfinite(x) for x in (low, high, step)):
+            return 0
+        if prop.type != "float" and any(int(x) != x for x in (low, high, step)):
+            return 0
+        count = floor((high - low) / step + 1e-9) if step > 0 else 0
+        return count if 0 < count <= 2_147_483_647 else 0
+    except OverflowError:
+        return 0
+
+
 def build_prop_section(prop: PropInfo, write: Callable[[Any], None]) -> QWidget:
     """按元数据生成功能区块；write 在用户确认修改时收到新值。
 
@@ -713,7 +753,7 @@ def build_prop_section(prop: PropInfo, write: Callable[[Any], None]) -> QWidget:
     if prop.writable and prop.value_list:
         return EnumGridSection(prop, write)
     if prop.writable and prop.range and prop.type in ("int", "uint", "float"):
-        return SliderSection(prop, write)
+        return SliderSection(prop, write) if _slider_steps(prop) else ReadOnlySection(prop)
     if prop.writable:
         # 可写字符串：输入框可编辑；可写裸数值（无 range/无枚举）展示为
         # 状态胶囊，避免暴露无意义的数字输入框让用户误改（如 mode/flow）
@@ -731,8 +771,7 @@ def build_prop_section(prop: PropInfo, write: Callable[[Any], None]) -> QWidget:
 
 
 def _decimals_of(step: float) -> int:
-    text = f"{step:g}"
-    return len(text.split(".")[1]) if "." in text else 0
+    return max(0, -Decimal(str(step)).normalize().as_tuple().exponent)
 
 
 def _format_display(value: Any, prop: PropInfo | None = None) -> str:

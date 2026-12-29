@@ -74,11 +74,7 @@ class AboutDialog(OverlayDialog):
         self._dep_title_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         lay.addWidget(self._dep_title_label)
 
-        self._dep_label = QLabel(
-            f'本项目基于 <a href="{UPSTREAM_URL}">MiHome-Windows</a> 改进，'
-            f'通过 <a href="{MIJIA_API_URL}">mijiaAPI</a> 连接米家设备。'
-            "米家 API 的 Python 封装。扫码登录、设备列表、属性读写与动作执行"
-            "均由 mijiaAPI 完成，本项目仅负责界面与交互。")
+        self._dep_label = QLabel()
         self._dep_label.setWordWrap(True)
         self._dep_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self._dep_label.setTextInteractionFlags(
@@ -168,9 +164,13 @@ class AboutDialog(OverlayDialog):
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 10pt;")
         self._dep_title_label.setStyleSheet(
             f"color: {SiColors.TEXT_PRIMARY}; background: transparent;")
+        link = f'style="color: {SiColors.TEXT_PRIMARY}; text-decoration: underline"'
+        self._dep_label.setText(
+            f'本项目基于 <a {link} href="{UPSTREAM_URL}">MiHome-Windows</a> 改进，'
+            f'通过 <a {link} href="{MIJIA_API_URL}">mijiaAPI</a> 连接米家设备。'
+            "文字指令在本机解析，定时任务由本机调度。")
         self._dep_label.setStyleSheet(
-            f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 10pt;"
-            f" a {{ color: {SiColors.THEME}; }}")
+            f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 10pt;")
         btn_style = (
             f"QPushButton {{ background: {SiColors.SURFACE}; border: none;"
             f" border-radius: 8px; padding: 8px 18px; color: {SiColors.TEXT_PRIMARY}; }}"
