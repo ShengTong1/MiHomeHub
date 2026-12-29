@@ -15,6 +15,7 @@ _complete_qr_login 两步使用，是因为上游的 login() 会把二维码打�
 """
 
 import json
+import math
 import logging
 import re
 import threading
@@ -247,13 +248,19 @@ class MijiaService:
                     location[str(did)] = (home["name"], room["name"])
 
         devices = merge_device_entries(devices)
+        # 刷新后移除已消失的父通道及旧规格对象，避免固件换版仍按旧地址读属性。
+        active = {str(d["did"]): (d.get("model", ""), d.get("spec_type") or "",
+                                 d.get("name", "")) for d in devices}
+        with self._cache_guard():
+            for did in list(getattr(self, "_device_cache", {})):
+                parent = _device_address(did)[0]
+                if (active.get(did) != self._device_index.get(did)
+                        or active.get(parent) != self._device_index.get(parent)):
+                    self._device_cache.pop(did, None)
+            self._device_index = active
         result = []
         for d in devices:
             did = str(d["did"])
-            # The list response already has the routing metadata. Reuse it so
-            # the first state read/click does not fetch both device lists again.
-            self._device_index[did] = (
-                d.get("model", ""), d.get("spec_type") or "", d.get("name", ""))
             home_name, room_name = location.get(did, ("未知", "未知"))
             result.append(DeviceInfo(
                 did=did,
@@ -261,7 +268,7 @@ class MijiaService:
                 model=d.get("model", ""),
                 home_name=home_name,
                 room_name=room_name,
-                online=bool(d.get("isOnline", False)),
+                online=parse_flag(d.get("isOnline")),
                 # 云端对无公开规格的设备（手表、第三方牙刷等）不下发该字段
                 spec_type=d.get("spec_type") or "",
                 firmware=(d.get('extra') or {}).get('fw_version', '') if isinstance(d.get('extra'), dict) else '',
@@ -284,92 +291,18 @@ class MijiaService:
                     p.name in ('temperature', 'relative-humidity', 'humidity')]
         prepare_device_cards(result)
         self._panel_parents = {device.did for device in result if device.switch_channels}
-        self._probe_stale_offline(result)
         if progress:
             progress(75, '设备列表已就绪…')
         return sorted(result, key=lambda x: (x.home_name, x.room_name, x.name))
 
-    def _probe_stale_offline(self, devices) -> None:
-        """云端列表的 isOnline 偶尔滞后：设备实际在线、手机端可控，列表却
-        仍标离线。对标记离线的设备做一次只读属性探测，读通则改判在线。
-        探测失败保持离线；每次最多 8 台，避免拖慢首屏。
-        """
-        stale = [device for device in devices if not device.online]
-        alive = self._probe_offline_dids([device.did for device in stale])
-        for device in stale:
-            if device.did in alive:
-                device.online = True
-
-    def _probe_offline_dids(self, dids: list[str]) -> set[str]:
-        """对一批 did 各读一个可读属性；读通即认为在线。
-
-        只发只读请求，失败静默：探测不是控制，不能因为设备真的离线而
-        影响主流程或弹出错误。
-        """
-        dids = list(dict.fromkeys(dids))
-        total = len(dids)
-        if total > 8:
-            # 轮转起点：每次只探 8 台，但下一次从上一批结尾继续，
-            # 保证第 9 台及以后的离线设备最终都会被探测到
-            start = getattr(self, "_probe_cursor", 0) % total
-            dids = (dids + dids)[start:start + 8]
-            self._probe_cursor = (start + 8) % total
-        if not dids:
-            return set()
-        try:
-            specs = self._specs_for(dids)
-        except Exception:
-            return set()
-        queries: list[dict] = []
-        key_to_did: dict[tuple, str] = {}
-        for did in dids:
-            info = specs.get(did) or {}
-            prop = next((p for p in info.get("properties", [])
-                         if p.get("method") and "r" in p.get("rw", "")), None)
-            if prop is None:
-                continue
-            hardware = _device_address(did)[0]
-            method = prop["method"]
-            queries.append({"did": hardware, **method})
-            key_to_did[(hardware, method["siid"], method["piid"])] = did
-        if not queries:
-            return set()
-        alive: set[str] = set()
-        for start in range(0, len(queries), _BATCH_SIZE):
-            try:
-                rets = self._api.get_devices_prop(queries[start:start + _BATCH_SIZE])
-            except Exception:
-                break
-            for item in rets:
-                did = key_to_did.get(
-                    (str(item.get("did")), item.get("siid"), item.get("piid")))
-                if did and item.get("code") == 0:
-                    alive.add(did)
-        return alive
-
-    def refresh_online_flags(self) -> dict[str, bool]:
-        """只取在线状态：did -> isOnline。
-
-        设备列表接口同时返回 isOnline，但整套列表解析（房间、spec、图标）
-        太重，定时轮询用不起。这里只做两次轻量请求，供界面定时校正
-        「设备重连后卡片仍显示离线」的问题。缺失的设备不出现在结果里，
-        调用方保持原值，避免接口抖动把在线设备误判成离线。
-        """
+    def refresh_online_flags(self) -> dict[str, bool | None]:
+        """属性接口 datasource=1 可返回缓存，不能用其成功响应推翻列表离线。"""
         try:
             devices = self._api.get_devices_list() + self._api.get_shared_devices_list()
         except Exception as exc:
             raise _wrap_error(exc, "获取设备在线状态失败") from exc
-        result: dict[str, bool] = {}
-        for d in devices:
-            did = str(d.get("did") or "")
-            if did:
-                # 同一 did 可能在自有/共享两份列表里：任一份在线即在线
-                result[did] = result.get(did, False) or bool(d.get("isOnline", False))
-        # 云端 isOnline 滞后时用一次只读探测兜底（与首屏相同的逻辑）
-        stale = [did for did, online in result.items() if not online]
-        for did in self._probe_offline_dids(stale):
-            result[did] = True
-        return result
+        return {str(d["did"]): parse_flag(d.get("isOnline"))
+                for d in merge_device_entries(devices)}
 
     # ---------- 设备控制 ----------
 
@@ -531,12 +464,33 @@ class MijiaService:
                 rets = self._api.get_devices_prop(batch)
             except Exception as exc:
                 raise _wrap_error(exc, "批量读取属性失败") from exc
-            for item in rets:
+            for item in rets if isinstance(rets, list) else ():
+                if not isinstance(item, dict):
+                    continue
                 key = (item.get("siid"), item.get("piid"))
                 name = key_to_name.get(key)
                 if name is None:
                     continue
-                result[name] = item["value"] if item.get("code") == 0 else None
+                if str(item.get("did")) != str(dev.did) or item.get("code") != 0:
+                    continue
+                value = item.get("value")
+                prop = dev.prop_list[name]
+                if prop.type == "bool":
+                    value = parse_flag(value)
+                elif name in ENVIRONMENT and "w" not in prop.rw:
+                    if not fresh_sample(item.get("updateTime")):
+                        value = None
+                    else:
+                        spec = self._specs_for([did]).get(did) or {}
+                        meta = next((p for p in spec.get("properties", [])
+                                     if p.get("method") == prop.method), {})
+                        value = metric_number(name, value, meta)
+                elif prop.type in ("float", "uint", "int"):
+                    if metric_number("", value, {"range": prop.range}) is None:
+                        value = None
+                    elif isinstance(value, str):
+                        value = float(value)
+                result[name] = value
         return result
 
     def write_prop(self, did: str, name: str, value) -> None:
@@ -771,12 +725,14 @@ class MijiaService:
                 rets = self._api.get_devices_prop(batch)
             except Exception as exc:
                 raise _wrap_error(exc, "批量读取设备状态失败") from exc
-            for item in rets:
+            for item in rets if isinstance(rets, list) else ():
+                if not isinstance(item, dict):
+                    continue
                 key = (str(item.get("did")), item.get("siid"), item.get("piid"))
                 # code 非 0 多为设备离线，视为状态未知而非无能力；
                 # 这里同样记 None：按钮隐藏，下轮轮询会再尝试
                 for did in targets.get(key, []):
-                    result[did] = (bool(item["value"])
+                    result[did] = (parse_flag(item["value"])
                                    if item.get("code") == 0 and "value" in item else None)
         return result
 
@@ -802,6 +758,7 @@ class MijiaService:
                 info = json.loads(safe_path.read_text(encoding="utf-8"))
                 if not isinstance(info, dict):
                     raise ValueError("spec cache is not a JSON object")
+                _attach_units(info, spec_type)
                 spec_zh.apply_fallback(info)
                 return info
             except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError):
@@ -820,6 +777,7 @@ class MijiaService:
             return _SPEC_TRANSIENT
         if not info:
             return None
+        _attach_units(info, spec_type)
         try:
             safe_path.write_text(
                 json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -867,9 +825,8 @@ class MijiaService:
                      ) -> dict[str, str | None]:
         """批量读取卡片副标题要显示的属性，拼成展示文案。
 
-        默认读 temperature 与 relative-humidity（个别型号叫 humidity），
-        插座这类设备更关心功率，可由 selections 指定每个 did 要显示的
-        属性名（最多两个）。读不到的设备返回 None，副标题维持纯房间名。
+        按可读属性优先级或用户选择展示。已选项读不到显示破折号，
+        没有可展示属性时返回 None。
         多通道设备的同名属性取第一个通道。
 
         climate_out 传入字典时，会把每台设备读到的温湿度原始值一并
@@ -881,147 +838,58 @@ class MijiaService:
         # 读属性是只读操作，不要求控制权限：与 MiHome 一致，账号受限时
         # 卡片副标题仍应能显示温湿度，不能因缺写权限整批失败
         selections = selections or {}
-        # 温湿度候选设备也一起取 spec：同一批请求内完成，不额外发网络请求。
-        base = set(dids)
-        extra = [d for d in dict.fromkeys(climate_candidates or [])
-                 if d not in base]
-        spec_map = self._specs_for(list(dids) + extra)
-        queries: list[dict] = []
-        # (did, siid, piid) -> (did, 属性名)
-        key_to_metric: dict[tuple, tuple[str, str]] = {}
-        result: dict[str, str | None] = {}
-        for did in dids:
-            info = spec_map.get(did)
-            # 主卡片外显允许枚举属性（如灯的模式）：值仍按整数读取，
-            # 展示时用 value-list 的描述翻译成文字，见 format_metrics_text。
-            by_name = {p.get("name"): p for p in info.get("properties", [])
-                       if "r" in p.get("rw", "")} if info else {}
-            if did in selections:
-                # 键存在就用它的值：空列表代表用户明确选了不外显，
-                # 不能拿真假值判断，否则会退回默认温湿度。值可能为 None
-                #（调用方字典未填全），按不外显处理，避免 list(None) 崩。
-                wanted = list(selections[did] or [])
-            else:
-                # 按设备实际规格挑默认外显项：净化器显示 PM2.5/甲醛、
-                # 灯具显示亮度/色温、插座显示功率，避免一律回退温湿度
-                wanted = _pick_default_metrics(by_name)
-            # 温湿度始终顺带读一次：顶部环境胶囊要固定展示它们，
-            # 而卡片的副标题可能被用户改成别的属性
-            for name in _DEFAULT_METRICS:
-                if name not in wanted:
-                    wanted.append(name)
-            # 属性名按优先级排序：用户选择顺序即显示顺序
-            found: dict[str, dict] = {}
-            if info:
-                for name in wanted:
-                    prop = by_name.get(name)
-                    if prop is None and name in ("humidity", "relative-humidity"):
-                        # 两种写法在规格里叫法不一，互相兜底
-                        prop = by_name.get("relative-humidity") or by_name.get("humidity")
-                    if prop is not None and name not in found:
-                        method = prop.get("method")
-                        if method:
-                            found[name] = method
-            if not found:
-                result[did] = None
-                continue
-            for metric, method in found.items():
-                # 多路开关的子通道 did 形如 xxx.s2：查询要用父设备硬件
-                # did，结果再映射回子通道 did（与 power_states 一致）
-                hardware = _device_address(did)[0]
-                queries.append({"did": hardware, **method})
-                key_to_metric[(hardware, method["siid"], method["piid"])] = (did, metric)
-
-        # 只为胶囊读温湿度的设备：规格里没有这两项的直接跳过。
-        for did in extra:
-            info = spec_map.get(did)
-            if not info:
-                continue
-            by_name = {p.get("name"): p for p in info.get("properties", [])
-                       if "r" in p.get("rw", "") and not _is_enum_property(p)}
-            picked: dict[str, dict] = {}
-            temp_prop = by_name.get("temperature")
-            if temp_prop is not None:
-                picked["temperature"] = temp_prop["method"]
-            hum_prop = by_name.get("relative-humidity") or by_name.get("humidity")
-            if hum_prop is not None:
-                picked["relative-humidity"] = hum_prop["method"]
-            for name, method in picked.items():
-                hardware = _device_address(did)[0]
-                queries.append({"did": hardware, **method})
-                key_to_metric[(hardware, method["siid"], method["piid"])] = (did, name)
-
-        # did -> 属性名 -> 数值，最终按选择顺序拼成文案
-        values: dict[str, dict[str, float]] = {}
-        enum_labels: dict[tuple[str, str], dict[int, str]] = {}
-        for did in dids:
-            info = spec_map.get(did)
-            if not info:
-                continue
-            for prop in info.get("properties", []):
-                name = prop.get("name")
-                if not name:
+        devices = list(dict.fromkeys([*dids, *(climate_candidates or [])]))
+        specs = self._specs_for(devices)
+        targets = {}
+        shown = {}
+        metadata = {}
+        for did in devices:
+            by_name = {}
+            for prop in (specs.get(did) or {}).get("properties", []):
+                if "r" in (prop.get("rw") or ""):
+                    by_name.setdefault(prop.get("name"), prop)
+            shown[did] = []
+            if did in dids:
+                shown[did] = (list(selections[did] or []) if did in selections
+                              else _pick_default_metrics(by_name))
+            for name in dict.fromkeys([*shown[did], *_DEFAULT_METRICS]):
+                prop = by_name.get(name)
+                if not prop and name in ("humidity", "relative-humidity"):
+                    prop = by_name.get("relative-humidity") or by_name.get("humidity")
+                method = (prop or {}).get("method") or {}
+                if not method.get("siid") or not method.get("piid"):
                     continue
-                values_list = prop.get("value-list") or prop.get("value_list") or []
-                if values_list:
-                    labels: dict[int, str] = {}
-                    for item in values_list:
-                        try:
-                            labels[int(item.get("value"))] = (
-                                spec_zh.translate_value(item.get("description")
-                                                        or item.get("desc") or "")
-                                or str(item.get("value")))
-                        except (TypeError, ValueError):
-                            continue
-                    if labels:
-                        enum_labels[(did, name)] = labels
+                key = (_device_address(did)[0], method["siid"], method["piid"])
+                targets.setdefault(key, []).append((did, name))
+                metadata[did, name] = prop
+
+        queries = [dict(did=d, siid=s, piid=p) for d, s, p in targets]
+        values = {did: {} for did in devices}
         for start in range(0, len(queries), _BATCH_SIZE):
-            batch = queries[start:start + _BATCH_SIZE]
             try:
-                rets = self._api.get_devices_prop(batch)
+                rows = self._api.get_devices_prop(queries[start:start + _BATCH_SIZE])
             except Exception:
-                # 单个批次读失败只影响这几台设备的副标题展示，
-                # 其余批次继续读，避免整批结果被丢弃
+                logger.warning("读取外显属性批次失败", exc_info=True)
                 continue
-            for item in rets:
-                entry = key_to_metric.get(
-                    (str(item.get("did")), item.get("siid"), item.get("piid"))
-                )
-                if entry is None or item.get("code") != 0:
+            for item in rows if isinstance(rows, list) else ():
+                if not isinstance(item, dict) or item.get("code") != 0:
                     continue
-                did, metric = entry
-                raw = item.get("value")
-                if raw is None:
-                    continue
-                try:
-                    value = float(raw)
-                except (TypeError, ValueError):
-                    # 空气质量这类字符串型读数（Good/Moderate）也要能外显
-                    value = str(raw)
-                values.setdefault(did, {})[metric] = value
-
-        for did in dids:
-            got = values.get(did, {})
-            # 副标题只拼用户要的那几项；温湿度是顺带读的，不进文案
-            if did in selections:
-                wanted = list(selections[did] or [])
-            else:
-                info2 = spec_map.get(did)
-                by2 = {p.get("name"): p for p in info2.get("properties", [])
-                       if "r" in p.get("rw", "")} if info2 else {}
-                wanted = _pick_default_metrics(by2)
-            shown = {name: got[name] for name in wanted
-                     if name in got and is_displayable_metric(name, got[name])}
-            labels = {name: mapping for (d, name), mapping in enum_labels.items()
-                      if d == did}
-            result[did] = format_metrics_text(shown, enum_labels=labels)
+                key = (str(item.get("did")), item.get("siid"), item.get("piid"))
+                for did, name in targets.get(key, []):
+                    prop = metadata[did, name]
+                    raw = item.get("value")
+                    if name in ENVIRONMENT and not fresh_sample(item.get("updateTime")):
+                        continue
+                    values[did][name] = metric_value(name, raw, prop)
 
         if climate_out is not None:
-            for did in list(dids) + extra:
-                got = values.get(did, {})
-                climate_out[did] = {name: got[name]
-                                    for name in _DEFAULT_METRICS if name in got}
-        return result
+            for did, got in values.items():
+                climate_out[did] = {n: got[n] for n in _DEFAULT_METRICS
+                                    if isinstance(got.get(n), (float, int))}
+        return {did: format_metrics_text({
+            n: values[did].get(n) for n in shown[did]
+            if (did, n) in metadata or did in selections
+        }) for did in dids}
 
     def _specs_for(self, dids: list[str]) -> dict[str, dict | None]:
         """did -> spec 映射，spec_type 增量补齐 + spec 并发拉取。
@@ -1304,16 +1172,16 @@ _DEFAULT_METRICS = ("temperature", "relative-humidity")
 
 # 各类设备默认外显优先级：按规格里实际存在的属性依次挑前两项
 _DEFAULT_PRIORITY = (
-    "pm2.5-density", "hcho-density", "pm10-density", "pm1",
+    "pm2.5-density", "pm25-density", "hcho-density", "formaldehyde",
+    "pm10-density", "pm1", "co2-density",
     "brightness", "color-temperature", "temperature",
-    "relative-humidity", "current-power", "power-consumption",
+    "relative-humidity", "humidity", "current-power", "power-consumption",
 )
 
 
 def _pick_default_metrics(by_name: dict) -> list[str]:
-    """按设备规格挑默认外显属性，挑不到就回退温湿度。"""
-    picked = [n for n in _DEFAULT_PRIORITY if n in by_name][:2]
-    return picked or list(_DEFAULT_METRICS)
+    """默认只展示该规格实际可读的属性。"""
+    return [n for n in _DEFAULT_PRIORITY if n in by_name][:2]
 
 # 打包 RGB 的整数值（0xRRGGBB）不是可读数值：直接显示会变成卡片上
 # 莫名其妙的「0」。外显选择与副标题拼接都要把它排除掉。
@@ -1325,17 +1193,112 @@ def is_color_metric(name: str) -> bool:
     return re.sub(r"-[0-9]+$", "", str(name).replace("_", "-")) in _COLOR_METRIC_NAMES
 
 
-def is_displayable_metric(name: str, value: float) -> bool:
-    """数值属性是否适合直接放进卡片副标题。"""
+ENVIRONMENT = {"temperature", "relative-humidity", "humidity", "pm2.5-density",
+               "pm25-density", "pm10-density", "pm1", "co2-density",
+               "hcho-density", "formaldehyde", "tvoc-density"}
+
+
+def _attach_units(info, spec_type):
+    # mijiaAPI 5 的扁平化结果遗漏 unit。按实例 ID 连接公开规格，保留 SDK 路由。
+    props = [p for p in info.get("properties", [])
+             if p.get("name") in ENVIRONMENT and "unit" not in p]
+    if not props:
+        return
+    from .diagnostics import fetch_public_spec
+    raw, _ = fetch_public_spec(spec_type)
+    if not raw:
+        return
+    units = {(s.get("iid"), p.get("iid")): p
+             for s in raw["services"] if isinstance(s, dict)
+             for p in s.get("properties") or [] if isinstance(p, dict)}
+    for prop in props:
+        method = prop.get("method") or {}
+        source = units.get((method.get("siid"), method.get("piid")), {})
+        prop["unit"] = source.get("unit")
+        if "scale" in source:
+            prop["scale"] = source["scale"]
+
+
+def fresh_sample(timestamp):
+    # updateTime 是最后一次变化时间。只对环境采样设限，开关可数天不变。
+    if timestamp is None:
+        return True
+    try:
+        stamp = float(timestamp)
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return -300 <= time.time() - stamp <= 3600
+
+
+def metric_number(name, raw, prop=None):
+    if isinstance(raw, bool):
+        return None
+    prop = prop or {}
+    try:
+        value = float(raw)
+        bounds = prop.get("range") or prop.get("value-range")
+        if bounds and not float(bounds[0]) <= value <= float(bounds[1]):
+            return None
+        # 步长只描述分辨率，不是倍乘系数。仅应用明确声明的倍率。
+        value *= float(prop.get("scale", 1))
+    except (ValueError, TypeError, OverflowError, IndexError):
+        return None
+    if not math.isfinite(value):
+        return None
+    unit = str(prop.get("unit") or "").lower().replace("µ", "μ").replace("³", "3")
+    if name in ("hcho-density", "formaldehyde", "tvoc-density"):
+        if unit in ("μg/m3", "ug/m3"):
+            value /= 1000
+        elif unit not in ("", "mg/m3"):
+            return None
+    if name in ("pm2.5-density", "pm25-density", "pm10-density", "pm1"):
+        if unit == "mg/m3":
+            value *= 1000
+        elif unit not in ("", "μg/m3", "ug/m3"):
+            return None
+    if name in ("humidity", "relative-humidity") and unit not in ("", "percentage", "%"):
+        return None
+    if name == "co2-density" and unit not in ("", "ppm"):
+        return None
+    if name == "temperature" and unit not in ("", "celsius", "°c", "fahrenheit", "°f"):
+        return None
+    if name == "temperature" and unit in ("fahrenheit", "°f"):
+        value = (value - 32) / 1.8
+    if name == "temperature" and value < -273.15:
+        return None
+    if name == "brightness" and bounds and float(bounds[1]) > 100:
+        value = value * 100 / float(bounds[1])
+    if name in ("relative-humidity", "humidity", "battery-level", "brightness") and not 0 <= value <= 100:
+        return None
+    if name in ("color-temperature", "hcho-density", "formaldehyde", "co2-density") and value <= 0:
+        return None
+    if name in ENVIRONMENT and name != "temperature" and value < 0:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def metric_value(name, raw, prop):
+    if prop.get("type") == "bool" and name not in ENVIRONMENT:
+        flag = parse_flag(raw)
+        return None if flag is None else "开" if flag else "关"
+    if prop.get("type") == "string" and name not in ENVIRONMENT:
+        return raw.strip() if isinstance(raw, str) else None
+    value = metric_number(name, raw, prop)
+    if value is not None and _is_enum_property(prop):
+        for option in prop.get("value-list") or prop.get("value_list"):
+            if option.get("value") == value:
+                return spec_zh.translate_value(option.get("description") or option.get("desc") or "")
+        return None
+    return value
+
+
+def is_displayable_metric(name, value) -> bool:
     if is_color_metric(name):
         return False
-    if isinstance(value, str):
-        # 文本型读数（Good/Moderate 等）直接展示，不参与数值合理性判断
+    if isinstance(value, str) and name not in ENVIRONMENT:
         return bool(value.strip())
-    # 色温 0K 是「灯没通电/设备未上报」的占位值，显示出来只会让人困惑
-    if name == "color-temperature" and float(value) <= 0:
-        return False
-    return True
+    return metric_number(name, value) is not None
+
 
 # 属性名 -> 展示单位。规格里的 unit 字段大量为 null，不能依赖，
 # 这里按 SI 标准属性名兜底；未收录的属性只显示数值不带单位
@@ -1351,11 +1314,25 @@ _UNIT_BY_PROP = {
     "power-consumption": "kWh",
     "pm2.5-density": "μg/m³",
     "pm25-density": "μg/m³",
+    "pm10-density": "μg/m³",
+    "pm1": "μg/m³",
+    "formaldehyde": "mg/m³",
     "hcho-density": "mg/m³",
     "tvoc-density": "mg/m³",
     "co2-density": "ppm",
     "illumination": "lx",
 }
+
+
+def parse_flag(value) -> bool | None:
+    """JSON 布尔值、0/1 及其字符串形式。未知值绝不按 Python 真值推断。"""
+    if isinstance(value, str):
+        value = value.strip().lower()
+    if value in (True, "1", "true"):
+        return True
+    if value in (False, "0", "false"):
+        return False
+    return None
 
 
 def merge_device_entries(devices: list[dict]) -> list[dict]:
@@ -1377,7 +1354,8 @@ def merge_device_entries(devices: list[dict]) -> list[dict]:
             order.append(did)
             continue
         base = merged[did]
-        base["isOnline"] = bool(base.get("isOnline")) or bool(entry.get("isOnline"))
+        flags = (parse_flag(base.get("isOnline")), parse_flag(entry.get("isOnline")))
+        base["isOnline"] = True if True in flags else False if False in flags else None
         for key in ("name", "model", "spec_type", "extra"):
             if not base.get(key) and entry.get(key):
                 base[key] = entry[key]
@@ -1414,10 +1392,20 @@ def format_metrics_text(values: dict[str, float],
     enum_labels = enum_labels or {}
     for name, value in values.items():
         label = spec_zh.lookup_zh(name, spec_zh.PROPERTY_ZH) or name
+        if is_color_metric(name):
+            continue
+        if name in ENVIRONMENT:
+            value = metric_number(name, value)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            parts.append(f"{label} —")
+            continue
         if isinstance(value, str):
             text = _ENUM_TEXT_ZH.get(value.strip(), value.strip())
             if text:
                 parts.append(f"{label} {text}")
+            continue
+        if metric_number("", value) is None:
+            parts.append(f"{label} —")
             continue
         mapping = enum_labels.get(name)
         if mapping:
@@ -1436,23 +1424,22 @@ def format_metrics_text(values: dict[str, float],
 
 
 def format_metric(name: str, value: float) -> str:
-    """按属性名决定量纲换算与小数位。
-
-    SI 规范里温度、湿度常用 0.1 步进的整数存储（283 = 28.3°C、
-    683 = 68.3%），超出合理范围时按十分之一还原；功率这类量级
-    差异大的直接保留一位小数。
-    """
+    """只格式化校验过的物理量，不根据读数大小猜测单位。"""
+    value = metric_number(name, value)
+    if value is None:
+        return "—"
+    if name in ("hcho-density", "formaldehyde", "tvoc-density"):
+        number = f"{value:.3f}" if round(value, 3) == value else f"{value:g}"
+        return number + "mg/m³"
+    if name in ENVIRONMENT - {"temperature", "relative-humidity", "humidity"}:
+        return f"{value:g}{_UNIT_BY_PROP[name]}"
     if is_color_metric(name):
         # 打包 RGB：按网页习惯显示成 #RRGGBB，避免裸整数
         return f"#{max(0, min(0xFFFFFF, int(value))):06X}"
     if name == "temperature":
-        if abs(value) > 60:
-            value /= 10
-        return f"{value:.1f}°C"
+        return f"{value:g}°C" if value != round(value, 1) else f"{value:.1f}°C"
     if name in ("relative-humidity", "humidity"):
-        if value > 100:
-            value /= 10
-        return f"{value:.0f}%"
+        return f"{value:g}%"
     if name == "battery-level":
         return f"{round(value)}%"
     if name in ("power", "electric-power"):

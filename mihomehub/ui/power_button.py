@@ -39,8 +39,8 @@ class PowerButton(QPushButton):
         return self._state
 
     def set_online(self, online: bool) -> None:
-        self._online = online
-        self.setEnabled(online and not self._busy)
+        self._online = bool(online)
+        self.setEnabled(self._online and not self._busy)
         self._apply()
 
     def set_busy(self, busy: bool) -> None:

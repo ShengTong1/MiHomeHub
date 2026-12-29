@@ -13,7 +13,7 @@ class CameraPlayButton(QPushButton):
         self.setFixedSize(size, size)
         self._icon_size = icon_size
         self._glyph_key = None
-        self.setEnabled(online)
+        self.setEnabled(bool(online))
         self.setCursor(Qt.PointingHandCursor if online else Qt.ArrowCursor)
         self.setAccessibleName('查看摄像头画面' if online else '摄像头离线')
         self.setStyleSheet('background: transparent; border: none; padding: 0;')

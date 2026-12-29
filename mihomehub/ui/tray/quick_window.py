@@ -3,6 +3,7 @@
 # Copyright (C) 2026 MiHome-Windows contributors
 """托盘左键快捷窗口：设备/场景行、音频栏、小爱语音条。"""
 
+from mihomehub.core.device_controls import presence_label
 from PySide6.QtCore import (
     QEvent,
     QPoint,
@@ -70,6 +71,7 @@ def _svg_icon(filename: str, original_color: str) -> QIcon:
 class TrayQuickWindow(QDialog):
     """托盘左键弹出的快捷操作面板。"""
 
+    power_changed = Signal(str, object)
     manage_requested = Signal()
     speaker_changed = Signal()
     open_device_requested = Signal(str)  # did
@@ -466,8 +468,8 @@ class TrayQuickWindow(QDialog):
         self._metrics = dict(metrics)
         if not self.isVisible():
             return
-        for did, text in metrics.items():
-            sub = self._sub_labels.get(did)
+        for did, sub in self._sub_labels.items():
+            text = metrics.get(did)
             if sub is None or not shiboken6.isValid(sub):
                 continue
             dev = next((d for d in self._devices if d.did == did), None)
@@ -475,6 +477,8 @@ class TrayQuickWindow(QDialog):
                 continue
             sub_text = self._sub_for(dev, text)
             self._set_elided(sub, sub_text, self._sub_widths.get(did))
+            sub.parentWidget().setToolTip(
+                f"{device_title(dev)} · {presence_label(dev.online)}\n{sub_text}")
 
     def _sub_for(self, dev, metrics) -> str:
         """按桌面卡片显示项设置生成副标题（房间/指标/状态同源）。"""
@@ -542,12 +546,12 @@ class TrayQuickWindow(QDialog):
         options = [("", "自动（第一个在线音箱）", True)]
         speakers = sorted((d for d in self._all_devices if is_speaker(d)),
                           key=lambda d: (not d.online, d.name, d.did))
-        options.extend((d.did, f"{d.name}（{d.room_name}）" + (" · 离线" if not d.online else ""),
+        options.extend((d.did, f"{d.name}（{d.room_name}）" + (f" · {presence_label(d.online)}" if not d.online else ""),
                         d.online) for d in speakers)
         for did, label, online in options:
             action = menu.addAction(label)
             action.setFont(menu.font())
-            action.setEnabled(online)
+            action.setEnabled(bool(online))
             if did == pref:
                 action.setIcon(qta.icon('mdi.check', color=SiColors.THEME_DIM))
             action.triggered.connect(lambda _, value=did: self._select_speaker(value))
@@ -813,7 +817,7 @@ class TrayQuickWindow(QDialog):
         self._panel.update()
         for surface in (pane._header, pane._title, pane._power_text):
             surface.installEventFilter(self)
-        pane.power_changed.connect(lambda state: self._apply_power({device.did: state}))
+        pane.power_changed.connect(lambda state: self.power_changed.emit(device.did, state))
         def finished(_):
             if self._light_control is pane:
                 self._light_control = None
@@ -854,22 +858,17 @@ class TrayQuickWindow(QDialog):
                 pass
         self._outside_filter_installed = False
 
-    def refresh_power(self, dids: list[str]) -> None:
-        if not dids:
-            return
-        self._jobs.submit(
-            lambda: self._power_transport.read_states(dids),
-            on_success=self._apply_power,
-            on_error=lambda _: None,
-        )
-
     def _apply_power(self, states: dict[str, bool | None]) -> None:
         import shiboken6
 
         if not shiboken6.isValid(self):
             return
-        for did, st in states.items():
-            self._known_power[did] = st
+        new_button = any(st is not None and self._known_power.get(did) is None
+                         and did in self._sub_labels for did, st in states.items())
+        self._known_power.update(states)
+        if new_button and self.isVisible():
+            self._rebuild()
+            return
         for dev in self._devices:
             if dev.switch_channels and dev.did in self._sub_labels:
                 self._set_elided(self._sub_labels[dev.did],
@@ -886,6 +885,7 @@ class TrayQuickWindow(QDialog):
                     btn = getattr(w, "_power_btn", None)
                     if btn is not None:
                         btn.set_state(st)
+                        btn.setVisible(st is not None)
                     break
 
     def update_power_states(self, states: dict[str, bool | None]) -> None:
@@ -945,13 +945,6 @@ class TrayQuickWindow(QDialog):
             self._grid.addWidget(row, idx // cols, idx % cols)
         self._list_lay.addLayout(self._grid)
         self._list_lay.addStretch(1)
-        online_dids = [d for d in dids if lookup.get(d) and lookup[d].online and self._known_power.get(d) is None]
-        online_dids += [child for d in dids if lookup.get(d) and lookup[d].online
-                        for child in lookup[d].switch_channels
-                        if lookup.get(child) and lookup[child].online]
-        online_dids = list(dict.fromkeys(online_dids))
-        if online_dids:
-            self.refresh_power(online_dids)
 
     def _destroy_grid(self) -> None:
         grid = getattr(self, "_grid", None)
@@ -999,7 +992,7 @@ class TrayQuickWindow(QDialog):
         else:
             label.setText('\n'.join(label.fontMetrics().elidedText(
                 line, Qt.ElideRight, width) for line in text.split('\n')))
-        label.setToolTip("")
+        label.setToolTip(text if label.text() != text else "")
 
     def _make_row(self, dev: DeviceInfo) -> QFrame:
         row = QFrame()
@@ -1052,9 +1045,9 @@ class TrayQuickWindow(QDialog):
         text_col.addWidget(name)
         text_col.addWidget(sub)
         lay.addLayout(text_col, stretch=1)
-        _tip = (device_title(dev) or dev.name) + f" · {'在线' if dev.online else '离线'}"
+        _tip = (device_title(dev) or dev.name) + f" · {presence_label(dev.online)}"
 
-        row.setToolTip(_tip)
+        row.setToolTip(_tip + ("\n" + sub_text if sub_text else ""))
         # 名称/副标题/状态点只做展示，不拦截行点击；否则点在文字上不会触发
         # 行的 mouseReleaseEvent，托盘里看起来“点了没反应”。
         for _w in (status, name, sub):
@@ -1065,7 +1058,7 @@ class TrayQuickWindow(QDialog):
             btn = PowerButton(28, icon_size=22)
             btn.set_state(known)
             btn.set_online(dev.online)
-            btn.setEnabled(dev.online)
+            btn.setEnabled(bool(dev.online))
             def _on_toggle(checked=False, d=dev.did, b=btn):
                 b.set_busy(True)
                 self._jobs.submit(
@@ -1106,8 +1099,7 @@ class TrayQuickWindow(QDialog):
 
         if not shiboken6.isValid(self):
             return
-        self._known_power[did] = ns
-        self._apply_power({did: ns})
+        self.power_changed.emit(did, ns)
         if shiboken6.isValid(btn):
             btn.set_state(ns)
             btn.set_busy(False)
@@ -1160,24 +1152,8 @@ class TrayQuickWindow(QDialog):
         # 顶部音频栏与语音输入条显隐需在计算弹出位置前确定，以便窗口高度正确
         self._update_audio_bar()
         self._update_voice_bar()
-        # 托盘内的温湿度设备在显示时补拉一次读数，确保副标题及时带上温湿度
-        try:
-            dids = [d for d in self._tray_dids if self._metrics.get(d) is None]
-            if dids:
-                self._jobs.submit(
-                    lambda: self._service.read_metrics(dids),
-                    on_success=lambda m: self._merge_metrics_async(m),  # noqa: E501
-                    on_error=lambda _: None,
-                )
-        except Exception:
-            pass
         # 先显示并同步高度，再计算弹出位置，避免首帧用未校正高度导致压住任务栏
         self._show_immediately()
-
-    def _merge_metrics_async(self, metrics) -> None:
-        if not shiboken6.isValid(self) or not isinstance(metrics, dict):
-            return
-        self.set_metrics({**self._metrics, **{k: v for k, v in metrics.items() if v}})
 
     def _show_immediately(self) -> None:
         # Set final size and position before showing, with no translucent frame.

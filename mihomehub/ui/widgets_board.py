@@ -20,6 +20,7 @@
 
 import re
 
+from mihomehub.core.device_controls import presence_label
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
@@ -511,8 +512,6 @@ class WidgetsBoard(QWidget):
         self._devices: list[DeviceInfo] = []
         self._known_power: dict[str, bool | None] = {}
         self._metrics: dict[str, str | None] = {}
-        # did -> 本地操作版本号：丢弃"操作前发出、操作后回来"的旧轮询结果
-        self._power_gen: dict[str, int] = {}
         self._dids: list[str] = self._store.load_devices()
         self._order: list[dict] = self._store.load_order()
         # 锁定：隐藏标题栏 + 禁止拖动 + 形态固定（解锁靠悬停浮锁/右键/托盘）
@@ -2115,7 +2114,7 @@ class WidgetsBoard(QWidget):
         self._dids = self._store.load_devices()
         signature = (
             tuple(self._dids),
-            tuple((d.did, d.name, d.room_name, bool(d.online)) for d in self._devices),
+            tuple((d.did, d.name, d.room_name, d.online) for d in self._devices),
         )
         unchanged = signature == getattr(self, "_device_signature", None)
         self._device_signature = signature
@@ -2162,7 +2161,7 @@ class WidgetsBoard(QWidget):
                 continue
             card.set_subtitle(card._sub_text(dev, self._metrics.get(did)))
             known = self._known_power.get(did)
-            if known is not None and getattr(card, "_power_btn", None) is not None:
+            if getattr(card, "_power_btn", None) is not None:
                 card.set_power_state(known)
 
     def showEvent(self, event) -> None:  # noqa: N802
@@ -2221,37 +2220,6 @@ class WidgetsBoard(QWidget):
         """
         self._hidden_by_user = True
         self.hide()
-
-    def refresh_power(self, dids: list[str]) -> None:
-        """补拉尚未确认开关能力的设备状态（与托盘窗口同一套串行队列）。"""
-        dids = [d for d in dids if d and self._known_power.get(d) is None]
-        if not dids:
-            return
-        # 快照版本号：回来时若用户已经点过这台设备，丢弃这条旧结果
-        snapshot = dict(self._power_gen)
-        self._jobs.submit(
-            lambda: self._service.power_states(dids),
-            on_success=lambda states, snap=snapshot: self._apply_power(states, snap),
-            on_error=lambda _: None,
-        )
-
-    def _apply_power(self, states: dict[str, bool | None],
-                     snapshot: dict[str, int] | None = None) -> None:
-        import shiboken6
-
-        if not shiboken6.isValid(self):
-            return
-        states = {d: s for d, s in states.items()
-                  if snapshot is None
-                  or snapshot.get(d, 0) == self._power_gen.get(d, 0)}
-        self._known_power.update(states)
-        if self._collapsed:
-            self._sync_dots()
-            return
-        for did, state in states.items():
-            card = getattr(self, "_cards", {}).get(did)
-            if card is not None and shiboken6.isValid(card):
-                card.set_power_state(state)
 
     # ---------- 卡片网格 ----------
 
@@ -2329,13 +2297,6 @@ class WidgetsBoard(QWidget):
         self._list_lay.addStretch(1)
         self._install_hint_filters()
         self._fit_after_rebuild()
-        # 只探测卡片里真正显示、且状态未知的设备；用全量设备列表会把
-        # 几十台未钉到卡片的设备塞进单线程任务队列（用户实测卡顿）
-        shown = {d.did for d in self._devices if d.did in self._dids}
-        online = [d.did for d in self._devices
-                  if d.did in shown and d.online and self._known_power.get(d.did) is None]
-        if online:
-            self.refresh_power(online)
 
     def _fit_after_rebuild(self) -> None:
         """重建后重算尺寸并记住展开态几何（拖动位置保持不变）。
@@ -2583,7 +2544,6 @@ class WidgetsBoard(QWidget):
             return
         target = not current
         # 乐观 UI：立刻翻转，用户无需等网络；失败再回滚
-        self._bump_power_gen(did)
         self._known_power[did] = target
         btn.set_state(target)
         btn.set_busy(True)
@@ -2599,7 +2559,6 @@ class WidgetsBoard(QWidget):
 
         if not shiboken6.isValid(self):
             return
-        self._bump_power_gen(did)
         self._known_power[did] = new_state
         if shiboken6.isValid(btn):
             btn.set_state(new_state)
@@ -2614,7 +2573,6 @@ class WidgetsBoard(QWidget):
 
         if not shiboken6.isValid(self):
             return
-        self._bump_power_gen(did)
         self._known_power[did] = revert_to
         if shiboken6.isValid(btn):
             btn.set_state(revert_to)
@@ -2632,10 +2590,6 @@ class WidgetsBoard(QWidget):
         if btn is not None and shiboken6.isValid(btn):
             btn.set_busy(False)
 
-    def _bump_power_gen(self, did: str) -> None:
-        """本地操作过这台设备：让在途的旧轮询结果作废。"""
-        self._power_gen[did] = self._power_gen.get(did, 0) + 1
-
     def apply_power_states(self, states: dict[str, bool | None]) -> None:
         """轮询读到新状态后就地更新卡片按钮，不整窗重建。"""
         import shiboken6
@@ -2648,7 +2602,7 @@ class WidgetsBoard(QWidget):
             return
         for did, state in states.items():
             card = getattr(self, "_cards", {}).get(did)
-            if card is not None and state is not None and shiboken6.isValid(card):
+            if card is not None and shiboken6.isValid(card):
                 card.set_power_state(state)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
@@ -3037,11 +2991,30 @@ class _MetricLine(QWidget):
             m = re.match(r"^([+-]?\d+(?:\.\d+)?)\s*(.*)$", chunk)
             if m:
                 tokens.append((m.group(1), m.group(2)))
+            elif chunk == "—":
+                tokens.append(("—", ""))
             elif chunk in ("在线", "离线"):
                 status_text = chunk
 
         width = self.width()
         muted = p.text_secondary if self._online else p.offline_sub
+        # 窄卡片放不下两枚胶囊时，改用两行带名称读数，避免第二项悄悄消失。
+        entries = line2.split(" · ")
+        required = sum(19 + fm_value.horizontalAdvance(v) + fm_unit.horizontalAdvance(u)
+                       for v, u in tokens) + 4 * (len(tokens) - 1)
+        if len(entries) == 2 and (len(tokens) != 2 or required > width):
+            painter.setFont(room_font)
+            painter.setPen(QColor(muted))
+            first = entries[0]
+            if line1 and fm_room.horizontalAdvance(f"{line1} · {first}") <= width:
+                first = f"{line1} · {first}"
+            for index, part in enumerate((first, entries[1])):
+                if fm_room.horizontalAdvance(part) > width:
+                    part = part.rsplit(" ", 1)[-1]
+                baseline = fm_room.ascent() + 2 if not index else self.height() - fm_room.descent() - 2
+                painter.drawText(QPointF(0, baseline), fm_room.elidedText(part, Qt.ElideRight, width))
+            painter.end()
+            return
         two_lines = bool(line1)
         if two_lines:
             baseline1 = fm_room.ascent() + 2
@@ -3240,11 +3213,11 @@ class _BoardCard(QFrame):
         self._name.setWordWrap(False)
         self._name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         _room = f" · {dev.room_name}" if dev.room_name and dev.room_name not in (dev.name or "") else ""
-        _tip = f"{dev.name}{_room} · {'在线' if dev.online else '离线'}"
+        _tip = f"{dev.name}{_room} · {presence_label(dev.online)}"
         self._name.setToolTip(_tip)
         self.setToolTip(_tip)
         self._sub = _MetricLine(board)
-        self._sub.set_text(self._sub_text(dev, board._metrics.get(dev.did)), dev.online)
+        self.set_subtitle(self._sub_text(dev, board._metrics.get(dev.did)))
         text_col.addWidget(self._name)
         text_col.addWidget(self._sub)
         lay.addLayout(text_col, stretch=1)
@@ -3305,6 +3278,8 @@ class _BoardCard(QFrame):
         parts: list[str] = []
         if self._board._show_room and dev.room_name:
             parts.append(dev.room_name)
+        if dev.online is None:
+            parts.append("未知")
         if dev.online and self._board._show_metric and metrics:
             parts.append(metrics)
         # 在线/离线状态改由卡片右上角状态点表达，正文不再重复文字
@@ -3312,7 +3287,7 @@ class _BoardCard(QFrame):
 
     def set_subtitle(self, text: str) -> None:
         self._sub.set_text(text, self._online)
-        full = f"{self._device.name} · {self._device.room_name}"
+        full = f"{self._device.name} · {self._device.room_name} · {presence_label(self._online)}"
         if text:
             full += f"\n{text}"
         self.setToolTip(full)
@@ -3324,6 +3299,7 @@ class _BoardCard(QFrame):
             self._power_btn = self._make_power_btn(state)
             return
         self._power_btn.set_state(state)
+        self._power_btn.setVisible(state is not None and bool(self._online))
 
     def set_icon_size(self, px: int) -> None:
         self._glyph.set_icon_px(px)

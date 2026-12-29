@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from mihomehub.core import name_override_store, settings_store, spec_zh, workbench_store
 from mihomehub.core.models import DeviceDetail, DeviceInfo, PropInfo
-from mihomehub.core.service import MijiaService, format_metrics_text
+from mihomehub.core.service import MijiaService
 from mihomehub.ui.add_drawer import AddDrawer
 from mihomehub.ui.prop_widgets import (
     GroupSection,
@@ -1108,18 +1108,8 @@ class WorkbenchPanel(QWidget):
                 continue
             seen.add(name)
             names.append(name)
-        # 外显属性可能没有对应的可操作模块（如净化器的 PM2.5/甲醛），
-        # 手动刷新也要把它们读回来，否则刷新后横幅会被刷没。
-        if self._current_did:
-            _sel = settings_store.get_metrics_selection().get(self._current_did)
-            extra = list(_sel) if _sel else self._default_metric_names()
-            _readable_all = {p.name for p in (getattr(self._detail, "props", []) or []) if p.readable}
-            for name in extra:
-                if name in seen or name not in _readable_all:
-                    continue
-                seen.add(name)
-                names.append(name)
         if not names:
+            self._load_metrics_banner()
             return
         if force:
             # 手动刷新仅清除静默，不清除乐观值，避免云端旧值把刚写的弹回
@@ -1128,7 +1118,7 @@ class WorkbenchPanel(QWidget):
         self._jobs.submit(
             lambda: self._service.read_props(did, names),
             on_success=lambda v, d=did: self._apply_readings_for(d, v, force=force),
-            on_error=lambda _: None,
+            on_error=lambda _: self._apply_readings_for(did, dict.fromkeys(names)),
         )
 
     def _apply_readings_for(self, did: str, values: dict[str, Any],
@@ -1181,6 +1171,7 @@ class WorkbenchPanel(QWidget):
                 return
             self._manual_refreshing = False
             self._refresh_btn.setEnabled(True)
+            self._apply_readings(dict.fromkeys(names))
             self._set_btn_text(self._refresh_btn, "刷新失败")
             QTimer.singleShot(2000, self._restore_refresh_button)
             Toast.info(self, "刷新失败，请稍后再试", 2500)
@@ -1189,7 +1180,7 @@ class WorkbenchPanel(QWidget):
             self._manual_refreshing = False
             self._refresh_btn.setEnabled(True)
             self._set_btn_text(self._refresh_btn, "刷新")
-            Toast.info(self, "该设备没有可读取的属性", 2000)
+            self._load_metrics_banner()
             return
         self._jobs.submit(
             lambda: self._service.read_props(did, names),
@@ -1209,102 +1200,36 @@ class WorkbenchPanel(QWidget):
             sec = self._sections.get(name)
             if sec is not None:
                 self._apply_reading(sec, value, force=force)
-        self._emit_metrics(values)
+        self._load_metrics_banner()
 
-
-    _DEFAULT_METRIC_PRIORITY = (
-        "pm2.5-density", "hcho-density", "pm10-density", "pm1",
-        "brightness", "color-temperature", "temperature",
-        "relative-humidity", "current-power", "power-consumption",
-    )
-
-    def _default_metric_names(self) -> list[str]:
-        """未自定义外显时，按设备规格挑最该显示的 1~2 项。
-
-        以前统一回退温湿度，净化器详情就只能显示温度/湿度，和卡片
-        副标题（PM2.5/甲醛）对不上。这里按规格里的可读属性取优先级
-        最高的两项，保证详情横幅与卡片、外显设置口径一致。
-        """
-        props = (getattr(self._detail, "props", None)
-                 or getattr(self._detail, "properties", None) or [])
-        readable = set()
-        for prop in props:
-            name = prop.get("name", "") if isinstance(prop, dict) else getattr(prop, "name", "")
-            if not name:
-                continue
-            if isinstance(prop, dict):
-                ok = bool(prop.get("readable")) or "r" in (prop.get("rw") or "")
-            else:
-                ok = bool(getattr(prop, "readable", False)) or "r" in (getattr(prop, "rw", "") or "")
-            if ok:
-                readable.add(name)
-        picked = [n for n in self._DEFAULT_METRIC_PRIORITY if n in readable][:2]
-        if picked:
-            return picked
-        fallback = [n for n in ("temperature", "relative-humidity") if n in readable]
-        return fallback or ["temperature", "relative-humidity"]
+    def set_metrics_banner(self, text: str | None) -> None:
+        self._metrics_value.setText(text or "")
+        self._metrics_value.setVisible(bool(text))
 
     def _load_metrics_banner(self) -> None:
         did = self._current_did
-        if not did:
+        if not did or not self._current_online:
             return
-        selection = settings_store.get_metrics_selection()
-        # 没为这台设备存过选择时不要硬塞温湿度：交给 service 按设备
-        # 类型挑默认项（净化器就是 PM2.5/甲醛，灯具就是亮度/色温），
-        # 这样详情页横幅与卡片副标题永远一致。
-        if did in selection:
-            names = [n for n in (selection.get(did) or []) if n]
-            if not names:
-                self._metrics_value.hide()
-                return
-            sel = {did: names}
-        else:
-            sel = {did: self._default_metric_names()}
+        sel = settings_store.get_metrics_selection()
+        revision = self._banner_revision = getattr(self, "_banner_revision", 0) + 1
+        if did in sel and not sel[did]:
+            self._metrics_value.hide()
+            self.metrics_updated.emit(did, "")
+            return
 
         def done(result) -> None:
-            if not shiboken6.isValid(self) or self._current_did != did:
+            if (not shiboken6.isValid(self) or self._current_did != did
+                    or self._banner_revision != revision):
                 return
             text = result.get(did) if isinstance(result, dict) else None
-            if text:
-                self._metrics_value.setText(text)
-                self._metrics_value.show()
-            else:
-                self._metrics_value.hide()
+            self.metrics_updated.emit(did, text or "")
+            self.set_metrics_banner(text)
 
         self._jobs.submit(
             lambda: self._service.read_metrics([did], sel),
             on_success=done,
-            on_error=lambda _e: None,
+            on_error=lambda _e: done({}),
         )
-
-    def _emit_metrics(self, values: dict[str, Any]) -> None:
-        # 按用户为该设备配置的外显属性回传，手动刷新后卡片能立即同步；
-        # 未配置过的设备保持旧的温湿度默认。
-        if not self._current_did:
-            return
-        selection = settings_store.get_metrics_selection()
-        if self._current_did in selection:
-            names = selection[self._current_did]
-        else:
-            names = self._default_metric_names()
-        picked: dict[str, float] = {}
-        for name in names:
-            value = values.get(name)
-            if value is None:
-                continue
-            try:
-                picked[name] = float(value)
-            except (TypeError, ValueError):
-                continue
-        if not picked:
-            return
-        # 格式化与卡片副标题共用同一实现（service 层），避免两处启发式漂移
-        text = format_metrics_text(picked)
-        if text and self._current_did:
-            if getattr(self, "_metrics_value", None) is not None:
-                self._metrics_value.setText(text)
-                self._metrics_value.show()
-            self.metrics_updated.emit(self._current_did, text)
 
     def _apply_reading(self, section: QWidget, value: Any, force: bool = False) -> None:
         if not shiboken6.isValid(self) or not shiboken6.isValid(section):
@@ -1322,15 +1247,6 @@ class WorkbenchPanel(QWidget):
                 return
         if section.prop.name in self._sections:
             section.refresh_value(value)
-
-        try:
-            live = getattr(self, "_live_values", None)
-            if live is None:
-                live = self._live_values = {}
-            live[section.prop.name] = value
-            self._emit_metrics(live)
-        except Exception:
-            pass
 
     def _run_action(self, name: str, value=None) -> None:
         did = self._current_did

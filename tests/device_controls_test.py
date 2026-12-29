@@ -213,6 +213,15 @@ class DeviceControlsTest(unittest.TestCase):
         quick._apply_power({'123.s3': True})
         self.assertIn('部分开启 · 2 路', quick._sub_labels['123'].text())
 
+    def test_missing_light_values_clear_previous_labels(self):
+        dialog = self.popup()
+        dialog._values.clear()
+        dialog._render()
+        self.assertEqual(dialog._labels["brightness"].text(), "—")
+        self.assertEqual(dialog._labels["temperature"].text(), "—")
+        self.assertIsNone(dialog._power.state())
+        self.assertFalse(dialog._power.isEnabled())
+
     def test_popup_only_has_everyday_controls_and_no_function_editor(self):
         dialog = self.popup()
         self.assertEqual(set(dialog._props), {'brightness', 'temperature', 'color'})

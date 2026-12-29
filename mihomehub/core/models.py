@@ -91,7 +91,7 @@ class DeviceInfo:
     model: str
     home_name: str
     room_name: str
-    online: bool
+    online: bool | None
     spec_type: str = ""
     switch_channels: list[str] = field(default_factory=list)
     light_features: list[str] = field(default_factory=list)

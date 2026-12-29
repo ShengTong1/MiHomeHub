@@ -90,42 +90,25 @@ class MetricLineTest(unittest.TestCase):
 
 
 class OfflineProbeTest(unittest.TestCase):
-    """云端 isOnline 滞后时的只读探测兜底。"""
+    def setUp(self):
+        self.service = object.__new__(MijiaService)
+        self.api = self.service._api = Mock()
+        self.api.get_shared_devices_list.return_value = []
 
-    def _service(self, specs, rets):
-        service = object.__new__(MijiaService)
-        service._api = Mock()
-        service._api.get_devices_prop.return_value = rets
-        service._specs_for = lambda _dids: specs
-        return service
+    def test_cached_success_cannot_override_offline(self):
+        self.api.get_devices_list.return_value = [{"did": "p1", "isOnline": False}]
+        self.api.get_devices_prop.return_value = [{"did": "p1", "code": 0, "value": True}]
+        self.assertEqual(self.service.refresh_online_flags(), {"p1": False})
+        self.api.get_devices_prop.assert_not_called()
 
-    @staticmethod
-    def _spec(did):
-        return {did: {"properties": [
-            {"name": "power", "rw": "rw", "method": {"siid": 2, "piid": 1}},
-        ]}}
+    def test_unrecognized_status_is_unknown(self):
+        self.api.get_devices_list.return_value = [{"did": "p1"}, {"did": "p2", "isOnline": "?"}]
+        self.assertEqual(self.service.refresh_online_flags(), {"p1": None, "p2": None})
 
-    def test_readable_property_reports_online(self):
-        service = self._service(
-            self._spec("p1"),
-            [{"did": "p1", "siid": 2, "piid": 1, "code": 0, "value": True}])
-        self.assertEqual(service._probe_offline_dids(["p1"]), {"p1"})
-
-    def test_error_code_keeps_offline(self):
-        service = self._service(
-            self._spec("p1"),
-            [{"did": "p1", "siid": 2, "piid": 1, "code": -704042011}])
-        self.assertEqual(service._probe_offline_dids(["p1"]), set())
-
-    def test_spec_lookup_failure_is_silent(self):
-        service = object.__new__(MijiaService)
-        service._api = Mock()
-
-        def boom(_dids):
-            raise RuntimeError("network")
-
-        service._specs_for = boom
-        self.assertEqual(service._probe_offline_dids(["p1"]), set())
+    def test_string_false_and_zero_are_offline(self):
+        self.api.get_devices_list.return_value = [{"did": "p1", "isOnline": "false"}]
+        self.api.get_shared_devices_list.return_value = [{"did": "p1", "isOnline": "0"}]
+        self.assertEqual(self.service.refresh_online_flags(), {"p1": False})
 
 
 if __name__ == "__main__":

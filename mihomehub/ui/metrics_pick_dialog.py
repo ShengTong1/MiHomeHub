@@ -7,6 +7,7 @@
 的数值属性列出来，让用户挑最多两项显示在卡片副标题上。
 """
 
+from mihomehub.core.service import _DEFAULT_PRIORITY
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame,
@@ -159,9 +160,7 @@ class MetricsPickDialog(OverlayDialog):
 
     # 默认外显优先级：与 service._DEFAULT_PRIORITY 保持一致，
     # 打开对话框时勾中的就是卡片上实际显示的两项。
-    _DEFAULT_ORDER = ("pm2.5-density", "hcho-density", "brightness",
-                      "color-temperature", "power-consumption", "power",
-                      "temperature", "relative-humidity", "humidity")
+    _DEFAULT_ORDER = _DEFAULT_PRIORITY
 
     @staticmethod
     def _default_names(props) -> list[str]:

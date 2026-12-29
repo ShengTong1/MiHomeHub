@@ -13,6 +13,7 @@ import ctypes
 import ctypes.wintypes as wintypes
 import logging
 import sys
+import time
 from pathlib import Path
 
 import shiboken6
@@ -71,7 +72,8 @@ _ALL_HOMES = "全部"
 
 # 外部（APP/语音）改状态后卡片靠轮询跟随；批量读一次请求
 _POLL_INTERVAL_MS = 5_000
-_METRICS_INTERVAL_MS = 5 * 60 * 1000
+_METRICS_INTERVAL_MS = 60 * 1000
+_SNAPSHOT_TTL = 150  # 两次轮询周期加 30 秒网络余量
 _PRESENCE_INTERVAL_MS = 60 * 1000
 
 
@@ -233,12 +235,14 @@ class MainWindow(QMainWindow):
         self._metrics_timer = QTimer(self)
         self._metrics_timer.setInterval(_METRICS_INTERVAL_MS)
         self._metrics_timer.timeout.connect(self._refresh_metrics)
-        self._metrics_timer.timeout.connect(self._push_tray_metrics)
         # 在线状态单独校正：设备断电重连后列表接口的 isOnline 会变，
         # 但卡片只在建列表时读一次；不轮询就会出现「灯都开了还显示离线」
         self._presence_timer = QTimer(self)
         self._presence_timer.setInterval(_PRESENCE_INTERVAL_MS)
         self._presence_timer.timeout.connect(self._refresh_presence)
+        self._presence_generation = 0
+        self._metrics_revision = 0
+        self._presence_received = self._metrics_received = time.monotonic()
         self._presence_in_flight = False
 
     def _init_voice_and_theme(self) -> None:
@@ -575,6 +579,7 @@ class MainWindow(QMainWindow):
         self._load_pending = {'list'}
         self._poll_timer.stop()
         self._presence_timer.stop()
+        self._presence_generation += 1
         self._presence_in_flight = False
         # 旧代轮询的回调会因 generation 失配直接 return、不再清标志；
         # 这里必须归零，否则刷新后全离线时 _poll_in_flight 永久为 True
@@ -641,7 +646,7 @@ class MainWindow(QMainWindow):
             self._show_status('设备已载入，部分状态暂未读取', 5000)
 
     def _on_loading_timeout(self):
-        self._finish_loading(success=False)
+        self._invalidate_snapshot()
         if self._reconnecting:
             self._connection_failed = True
             self._sync_access_ui()
@@ -692,6 +697,10 @@ class MainWindow(QMainWindow):
 
     def _on_network_changed(self, online):
         self._network_online = online
+        if not online:
+            self._presence_generation += 1
+            self._load_generation += 1
+            self._apply_presence({})
         if online and not self._logged_out:
             self._reconnecting = True
             self._connection_failed = False
@@ -1052,25 +1061,8 @@ class MainWindow(QMainWindow):
         self._login_account()
 
     def _startup_load(self) -> None:
-        """启动加载：缓存命中直接渲染，未命中走在线拉取。
-
-        缓存里的开关记忆与温湿度读数一并恢复，启动瞬间即有完整
-        可用的界面与上次读数，新值拿到后覆盖。
-        """
-        self._poll_timer.start()
-        self._presence_timer.start()
-        self._metrics_timer.start()
-        cached = device_cache.load()
-        if cached is None:
-            self.load_devices(full_page=True)
-            return
-        self._begin_loading(full_page=True)
-        devices, known_power, metrics = cached
-        self._known_power.update(known_power)
-        self._metrics.update(metrics)
-        self._show_status("已从本地缓存加载，点击右上角刷新按钮可同步最新设备")
-        self._prepare_loading_states()
-        self._apply_devices(devices)
+        """启动先确认实时列表，磁盘快照不作为在线或开关状态依据。"""
+        self.load_devices(full_page=True)
 
     def _login_account(self):
         from mihomehub.ui.login_dialog import LoginDialog
@@ -1146,8 +1138,16 @@ class MainWindow(QMainWindow):
     def _account_signed_out(self):
         self._logged_out = True
         self._all_devices = []
+        self._presence_generation += 1
+        self._load_generation += 1
+        self._climate.clear()
         self._known_power.clear()
         self._metrics.clear()
+        self._push_tray_metrics()
+        if self._board_host is not None:
+            for window in self._board_host.instances():
+                window.set_devices([], {})
+                window.hide()
         self._homes = [_ALL_HOMES]
         self._current_home = _ALL_HOMES
         self._current_room = _ALL_ROOMS
@@ -1229,6 +1229,14 @@ class MainWindow(QMainWindow):
         return len(new - old), len(old - new)
 
     def _apply_devices(self, devices: list[DeviceInfo]) -> None:
+        self._known_power.clear()
+        self._metrics.clear()
+        self._climate.clear()
+        online = {d.did for d in devices if d.online}
+        for did, dialog in list(getattr(self, "_generic_windows", {}).items()):
+            if did not in online:
+                dialog.reject()
+        self._push_tray_metrics()
         prepare_device_cards(devices)
         from mihomehub.core.device_controls import prune_tray_selection, supports_card_power
         prune_tray_selection(devices)
@@ -1236,6 +1244,7 @@ class MainWindow(QMainWindow):
             if not supports_card_power(device) or not device.online:
                 self._known_power[device.did] = None
         self._all_devices = devices
+        self._presence_received = time.monotonic()
         if getattr(self, "_board_page", None) is not None:
             self._board_page.update_devices(devices)
         self._apply_custom_names()
@@ -1917,12 +1926,21 @@ class MainWindow(QMainWindow):
         total = len(subset)
         online = sum(1 for d in subset if d.online)
         self._count_label.setText(f"共 {total} 台设备")
-        self._online_label.setText(f"<b>{online}</b> 台设备在线")
+        unknown = sum(d.online is None for d in subset)
+        suffix = f" · {unknown} 台状态未知" if unknown else ""
+        self._online_label.setText(f"<b>{online}</b> 台设备在线{suffix}")
         self._summary_divider.show()
         self._online_dot.show()
         self._online_label.show()
 
     def _on_poll_tick(self) -> None:
+        now = time.monotonic()
+        if self._all_devices and now - self._presence_received > _SNAPSHOT_TTL:
+            self._presence_generation += 1
+            self._apply_presence({})
+            self._refresh_presence()
+        if (self._metrics or self._climate) and now - self._metrics_received > _SNAPSHOT_TTL:
+            self._apply_metrics({}, {})
         if self._poll_in_flight or not self._all_devices:
             return
         self._refresh_power_states(force=True)
@@ -1951,22 +1969,20 @@ class MainWindow(QMainWindow):
         if generation is not None and generation != getattr(self, '_presence_generation', 0):
             return
         self._presence_in_flight = False
+        self._apply_presence({})
         logger.warning("刷新设备在线状态失败: %s", error)
 
-    def _apply_presence(self, flags: dict[str, bool], *, generation: int | None = None,
+    def _apply_presence(self, flags: dict[str, bool | None], *, generation: int | None = None,
                         clear_inflight: bool = True) -> None:
         # 旧代请求晚到不能覆盖新状态，也不能替新请求清 in-flight 标志
         if generation is not None and generation != getattr(self, '_presence_generation', 0):
             return
         if clear_inflight:
             self._presence_in_flight = False
-        if not flags:
-            return
+        self._presence_received = time.monotonic()
         changed: list[DeviceInfo] = []
         for device in self._all_devices:
-            if device.did not in flags:
-                continue
-            online = bool(flags[device.did])
+            online = flags.get(device.did)
             if online == device.online:
                 continue
             device.online = online
@@ -1977,25 +1993,26 @@ class MainWindow(QMainWindow):
             card = self._cards.get(device.did)
             if card is not None:
                 card.set_online(device.online)
-                if device.online:
-                    # 离线期间电源钮被隐藏；重连后按记忆状态恢复显示
-                    known = self._known_power.get(device.did)
-                    if known is not None:
-                        card.set_power_state(known)
             if not device.online:
+                dialog = getattr(self, "_generic_windows", {}).get(device.did)
+                if dialog is not None:
+                    dialog.reject()
                 self._known_power[device.did] = None
-        logger.info("设备在线状态更新: %s", ", ".join(
-            f"{d.name}={'在线' if d.online else '离线'}" for d in changed))
+                self._metrics.pop(device.did, None)
+                self._climate.pop(device.did, None)
+        self._metrics_revision += 1
+        self._update_panel_cards()
+        self._push_tray_metrics()
+        self._update_voice_fab()
         self._update_count_label()
         self._update_tray_devices()
         self._update_board_devices()
-        self._apply_board_enabled()
         if any(d.online for d in changed):
             self._refresh_power_states(force=False)
             self._refresh_metrics()
 
     def _refresh_power_states(self, force: bool) -> None:
-        """批量拉取当前可见设备的开关状态。
+        """统一读取各房间及挂件的在线设备开关状态。
 
         force=False 探测还没有读到状态的设备（首次/新设备/上次失败）；
         force=True 忽略记忆全量重读（定时轮询）。
@@ -2006,11 +2023,8 @@ class MainWindow(QMainWindow):
         if getattr(self, '_poll_in_flight', False) and not getattr(self, '_load_active', False):
             return
         # 以 DeviceInfo.online 为准：离线设备的云端开关值不可信
-        dids = [d.did for d in self._visible_devices() if d.online]
-        online = {d.did for d in getattr(self, '_all_devices', self._visible_devices()) if d.online}
-        dids += [child for d in self._visible_devices() if d.online
-                 for child in getattr(d, 'switch_channels', ()) if child in online]
-        dids = list(dict.fromkeys(dids))
+        devices = self._all_devices if hasattr(self, "_all_devices") else self._visible_devices()
+        dids = [d.did for d in devices if d.online]
         if not dids:
             if getattr(self, '_load_active', False):
                 self._load_task_done('power')
@@ -2036,6 +2050,7 @@ class MainWindow(QMainWindow):
         if load_ticket is not None and load_ticket != getattr(self, '_load_generation', None):
             return
         self._poll_in_flight = False
+        self._publish_power(dict.fromkeys(self._known_power))
         logger.warning("轮询设备开关状态失败: %s", error)
         self._load_task_done('power', generation=load_ticket, failed=True)
         if self._load_active and load_ticket == self._load_generation:
@@ -2045,6 +2060,14 @@ class MainWindow(QMainWindow):
         if load_ticket is not None and load_ticket != getattr(self, '_load_generation', None):
             return
         self._poll_in_flight = False
+        self._publish_power(states)
+        self._load_task_done('power', generation=load_ticket)
+        if self._load_active and load_ticket == self._load_generation:
+            self._refresh_metrics()
+
+    def _publish_power(self, states):
+        online = {d.did for d in self._all_devices if d.online}
+        states = {did: state if did in online else None for did, state in states.items()}
         for did, state in states.items():
             self._apply_power_state(did, state)
         self._maybe_localize_names()
@@ -2056,16 +2079,9 @@ class MainWindow(QMainWindow):
                 tray.update_power_states(dict(states))
             except Exception:
                 logger.warning("同步托盘开关状态失败", exc_info=True)
-        # 卡片就地更新按钮状态（不整窗重建，避免每 5 秒重建抖动）
-        board = getattr(self, "_board", None)
+        board = self._board_host or self._board
         if board is not None and states:
-            try:
-                board.apply_power_states(dict(states))
-            except Exception:
-                logger.warning("同步卡片开关状态失败", exc_info=True)
-        self._load_task_done('power', generation=load_ticket)
-        if self._load_active and load_ticket == self._load_generation:
-            self._refresh_metrics()
+            board.apply_power_states(states)
 
     def _apply_power_state(self, did: str, state: bool | None) -> None:
         # 离线设备的开关值不落记忆，避免云端缓存的旧值覆盖灰置状态
@@ -2075,7 +2091,7 @@ class MainWindow(QMainWindow):
             return
         self._known_power[did] = state
         card = self._cards.get(did)
-        if card is not None and state is not None:
+        if card is not None:
             card.set_power_state(state)
         self._update_panel_cards()
 
@@ -2086,84 +2102,74 @@ class MainWindow(QMainWindow):
                 card.set_panel_states(self._known_power)
 
     def _refresh_metrics(self) -> None:
-        """批量拉取卡片副标题的读数。
-
-        默认只读「无开关能力」的设备（温湿度计这类），有开关的设备
-        副标题保持纯房间名。但用户如果给某台设备指定了外显属性
-        （插座改成功率），即使它有开关能力也要读，否则那个值永远
-        不会刷新。
-        """
+        """一次读取全部在线设备，覆盖隐藏房间、所有挂件和托盘。"""
         if not self._network_online or self._logged_out:
             return
-        from mihomehub.core import settings_store as _settings
-        from mihomehub.core import board_store as _board_store
-        selections = _settings.get_metrics_selection()
-        visible = self._visible_devices()
-        # 桌面卡片是常驻面板，可能展示主界面当前房间筛选之外的设备；
-        # 若只按可见设备读，那些卡片的外显值永远不刷新（用户实测反馈）。
-        board_ids = set(_board_store.load_devices())
-        board_devs = [d for d in self._all_devices if d.did in board_ids]
-        candidate_devs = list({d.did: d for d in list(visible) + board_devs}.values())
-        dids = [
-            d.did for d in candidate_devs
-            if d.online and (self._known_power.get(d.did) is None
-                             or d.did in selections
-                             or d.did in board_ids)
-        ]
+        from mihomehub.core import settings_store, boards_store, tray_store
+        from mihomehub.core.device_controls import is_light, is_direct_power
+        selections = settings_store.get_metrics_selection()
+        pinned = set(boards_store.owner_map()) | set(tray_store.load())
+        pinned.update(getattr(self, "_generic_windows", {}))
+        dids = [d.did for d in self._all_devices if d.online and (
+            d.did in selections or d.did in pinned or self._known_power.get(d.did) is None
+            or not (is_light(d) or is_direct_power(d)))]
+        self._metrics_revision += 1
         if not dids:
-            self._load_task_done('metrics')
+            self._apply_metrics({}, {})
             return
         generation = self._load_generation
         # 温湿度原始值单独收集：环境展示固定展示它们，不能从被用户
         # 改过的副标题文案里反推。候选集取整个可见范围，规格里没有
         # 温湿度属性的会被服务层跳过，不会带来额外请求
         climate: dict[str, dict[str, float]] = {}
-        candidates = [d.did for d in candidate_devs]
+        revision = self._metrics_revision
         self._jobs.submit(
-            lambda: self._service.read_metrics(dids, selections, climate, candidates),
+            lambda: self._service.read_metrics(dids, selections, climate),
             on_success=lambda metrics: self._apply_metrics(
-                metrics, climate, load_ticket=generation),
-            on_error=lambda error: self._on_metrics_error(error, generation),
+                metrics, climate, load_ticket=generation, revision=revision),
+            on_error=lambda error: self._on_metrics_error(error, generation, revision),
             priority=1 if self._load_active else 10,
         )
 
     def _apply_metrics(self, metrics: dict[str, str | None],
                        climate: dict[str, dict[str, float]] | None = None,
-                       *, load_ticket=None) -> None:
+                       *, load_ticket=None, revision=None) -> None:
+        if revision is not None and revision != self._metrics_revision:
+            return
         if load_ticket is not None and load_ticket != self._load_generation:
             return
+        online = {d.did for d in self._all_devices if d.online}
         if climate is not None:
-            self._climate.update(climate)
-        dirty = False
+            self._climate = {d: v for d, v in climate.items() if d in online}
+        self._metrics_received = time.monotonic()
+        metrics = dict(metrics)
+        for did in self._metrics.keys() - metrics.keys():
+            metrics[did] = None
         for did, text in metrics.items():
+            if did not in online:
+                text = None
             if text:
-                if self._metrics.get(did) != text:
-                    dirty = True
                 self._metrics[did] = text
-            elif did in self._metrics:
+            else:
                 self._metrics.pop(did, None)
-                dirty = True
             card = self._cards.get(did)
             if card is not None and shiboken6.isValid(card):
                 card.set_metrics(text)
-        if dirty and self._all_devices:
-            device_cache.save(self._all_devices, self._known_power, self._metrics)
+            dialog = getattr(self, "_generic_windows", {}).get(did)
+            if dialog is not None:
+                dialog.panel.set_metrics_banner(text)
         self._maybe_localize_names()
         self._push_tray_metrics()
-        # 温湿度读数同步给桌面卡片副标题
-        board = getattr(self, "_board", None)
-        if board is not None:
-            try:
-                board.set_metrics(self._metrics)
-            except Exception:
-                logger.warning("同步卡片读数失败", exc_info=True)
         self._load_task_done('metrics', generation=load_ticket)
 
-    def _on_metrics_error(self, error, generation):
+    def _on_metrics_error(self, error, generation, revision=None):
+        if revision is not None and revision != self._metrics_revision:
+            return
         if generation is not None and generation != self._load_generation:
             return
         logger.warning('拉取温湿度读数失败: %s', error)
-        self._load_task_done('metrics', generation=generation, failed=True)
+        self._load_had_failure = True
+        self._apply_metrics({}, {}, load_ticket=generation)
 
     def _push_tray_metrics(self) -> None:
         """把温湿度读数同步给托盘快捷窗口与桌面卡片（副标题展示）。"""
@@ -2173,7 +2179,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 # 托盘行可能在重建间隙销毁，同步失败可安全忽略
                 logger.debug("同步托盘读数失败", exc_info=True)
-        board = getattr(self, "_board", None)
+        board = self._board_host or self._board
         if board is not None:
             try:
                 board.set_metrics(self._metrics)
@@ -2186,10 +2192,7 @@ class MainWindow(QMainWindow):
             card = self._cards.get(did)
             if card is not None and shiboken6.isValid(card):
                 card.set_metrics(None)
-            # 缓存里也要同步清掉，否则下次启动会先把旧文案贴回卡片
-            if self._all_devices:
-                device_cache.save(
-                    self._all_devices, self._known_power, self._metrics)
+        self._push_tray_metrics()
         self._refresh_metrics()
 
     def _on_workbench_functions_changed(self, did: str) -> None:
@@ -2219,21 +2222,20 @@ class MainWindow(QMainWindow):
         if self._all_devices:
             device_cache.save(self._all_devices, self._known_power, self._metrics)
     def _on_detail_metrics(self, did: str, text: str) -> None:
-        """详情页回读后立即回写卡片与缓存（手动刷新路径）。
-
-        WorkbenchPanel 已按该设备的外显配置生成文案，这里直接采用；
-        未配置的设备仍回传温湿度默认。
-        """
-        if not text:
+        """详情页按统一规格和用户选择回读后，立即同步所有视图。"""
+        if not any(d.did == did and d.online for d in self._all_devices):
             return
+        if not self._metrics:
+            self._metrics_received = time.monotonic()
         if self._metrics.get(did) == text:
             return
-        self._metrics[did] = text
+        if text:
+            self._metrics[did] = text
+        else:
+            self._metrics.pop(did, None)
         card = self._cards.get(did)
         if card is not None:
             card.set_metrics(text)
-        if self._all_devices:
-            device_cache.save(self._all_devices, self._known_power, self._metrics)
         # 详情页手动刷新也应立即同步托盘/卡片，而不是等下一次批量刷新
         self._push_tray_metrics()
 
@@ -2320,8 +2322,16 @@ class MainWindow(QMainWindow):
         anim.finished.connect(_cleanup)
         anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
-    def _on_load_error(self, error: Exception) -> None:
+    def _invalidate_snapshot(self):
         self._finish_loading(success=False)
+        self._apply_presence({})
+        if self._all_devices and self._access_state() == "ready":
+            self._presence_timer.start()
+            self._poll_timer.start()
+            self._metrics_timer.start()
+
+    def _on_load_error(self, error: Exception) -> None:
+        self._invalidate_snapshot()
         self._set_refresh_busy(False)
         if not self._network_online or self._reconnecting:
             self._connection_failed = True
@@ -2742,25 +2752,7 @@ class MainWindow(QMainWindow):
 
     def _on_board_power_changed(self, did: str, on) -> None:
         """桌面卡片内直接开关成功后，把状态写回主界面/托盘/其它卡片。"""
-        state = bool(on) if on is not None else None
-        self._known_power[did] = state
-        card = self._cards.get(did)
-        if card is not None and state is not None and shiboken6.isValid(card):
-            card.set_power_state(state)
-        self._update_panel_cards()
-        tray = getattr(self, "_tray", None)
-        if tray is not None and state is not None:
-            try:
-                tray.update_power_states({did: state})
-            except Exception:
-                logger.warning("同步托盘开关状态失败", exc_info=True)
-        host = getattr(self, "_board_host", None)
-        if host is not None and state is not None:
-            for w in host.instances():
-                try:
-                    w.apply_power_states({did: state})
-                except Exception:
-                    pass
+        self._publish_power({did: on})
 
     def _on_power_clicked(self, did: str) -> None:
         card = self._cards.get(did)
@@ -2777,24 +2769,10 @@ class MainWindow(QMainWindow):
     def _on_power_done(self, card: DeviceCard, did: str, new_state: bool) -> None:
         # 卡片可能随网格重建被销毁，但开关结果仍必须写回全局状态，
         # 否则托盘/卡片会一直停在旧值；存活判断只围住控件操作。
-        self._known_power[did] = new_state
-        self._update_panel_cards()
-        tray = getattr(self, "_tray", None)
-        if tray is not None:
-            try:
-                tray.update_power_states({did: new_state})
-            except Exception:
-                logger.warning("同步托盘开关状态失败", exc_info=True)
-        board = getattr(self, "_board", None)
-        if board is not None:
-            try:
-                board.apply_power_states({did: new_state})
-            except Exception:
-                logger.warning("同步卡片开关状态失败", exc_info=True)
+        self._publish_power({did: new_state})
         name = next((d.name for d in self._all_devices if d.did == did), "设备")
         if shiboken6.isValid(card):
             card.set_busy(False)
-            card.set_power_state(new_state)
         Toast.info(self, f"已{'打开' if new_state else '关闭'}「{name}」", 2500)
 
     def _on_power_failed(self, card: DeviceCard, error: Exception) -> None:
@@ -2978,21 +2956,13 @@ class MainWindow(QMainWindow):
         generation = getattr(self, '_presence_generation', 0)
 
         def _done(flags: dict[str, bool]) -> None:
-            # 接口可能只返回部分设备（分页/权限过滤）：缺失时沿用列表
-            # 快照，不能把“没查到”当成“离线”而挡住控制页
-            online = flags.get(did) if flags else None
-            if online is None:
-                online = device.online
-            if not online:
-                Toast.info(self, f"「{device.name}」当前离线，无法打开控制页", 2500)
+            if generation != self._presence_generation:
                 return
             self._apply_presence(flags, generation=generation, clear_inflight=False)
             if not device.online:
-                # flags 里缺这个 did（例如只读共享设备）时按当前结果放行
-                device.online = True
-                card = self._cards.get(did)
-                if card is not None:
-                    card.set_online(True)
+                status = "状态未知" if device.online is None else "当前离线"
+                Toast.info(self, f"「{device.name}」{status}，无法打开控制页", 2500)
+                return
             self._on_open_device(did)
 
         def _fail(error: Exception) -> None:
@@ -3097,10 +3067,10 @@ class MainWindow(QMainWindow):
         dialog.activateWindow()
 
     def _refresh_closed_detail(self, did):
-        if did in self._cards:
+        if did in self._cards and any(d.did == did and d.online for d in self._all_devices):
             self._jobs.submit(
                 lambda: self._power_transport.read_states([did])[did],
-                on_success=lambda state, d=did: self._apply_power_state(d, state),
+                on_success=lambda state, d=did: self._publish_power({d: state}),
                 on_error=lambda exc: logger.warning("详情关闭后回读开关失败: %s", exc),
             )
 

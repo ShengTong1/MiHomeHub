@@ -84,9 +84,56 @@ class LoadingTest(unittest.TestCase):
                    return_value=([device], {device.did: False}, {})):
             self.window._startup_load()
         self.assertTrue(self.window._load_active)
+        self.jobs.finish()  # even a warm start must reconfirm the list
         self.jobs.finish()
         self.assertTrue(self.window._known_power[device.did])
         self.assertFalse(self.window._load_active)
+
+    def test_stale_replies_and_unknown_presence_are_shared(self):
+        device = self.window._service.device
+        window = self.window
+        window.show()
+        window._apply_devices([device])
+        boards = [Mock(), Mock()]
+        window._board_host.instances = lambda: boards
+        window._apply_metrics({device.did: "甲醛 0.026mg/m³"})
+        previous = window._metrics_revision
+        window._publish_power({device.did: True})
+        for board in boards:
+            board.set_metrics.assert_called()
+            board.apply_power_states.assert_called_with({device.did: True})
+        self.assertEqual(window._tray._quick._metrics, window._metrics)
+        self.assertEqual(window._cards[device.did]._metrics_text, "甲醛 0.026mg/m³")
+        window._apply_presence({})
+        self.assertIsNone(device.online)
+        self.assertIn("状态未知", window._online_label.text())
+        self.assertFalse(window._tray._quick._metrics)
+        self.assertIsNone(window._known_power[device.did])
+        window._apply_metrics({device.did: "旧值"}, revision=previous)
+        window._publish_power({device.did: True})
+        self.assertFalse(window._metrics)
+        self.assertIsNone(window._known_power[device.did])
+        window._apply_presence({device.did: False})
+        self.assertIs(device.online, False)
+        self.assertFalse(window._cards[device.did]._metrics_text)
+
+    def test_failed_and_expired_metrics_do_not_survive(self):
+        window = self.window
+        device = window._service.device
+        window._apply_devices([device])
+        for failure in ("timeout", "age"):
+            window._apply_metrics({device.did: "旧值"}, {device.did: {"temperature": 21}})
+            if failure == "timeout":
+                window._on_metrics_error(TimeoutError(), window._load_generation)
+            else:
+                window._metrics_received -= 151
+                window._on_poll_tick()
+            self.assertFalse(window._metrics)
+            self.assertFalse(window._climate)
+            self.assertFalse(window._tray._quick._metrics)
+        window._presence_received -= 151
+        window._on_poll_tick()
+        self.assertIsNone(device.online)
 
     def test_manual_refresh_keeps_content_visible_and_footer_status_cannot_erase_progress(self):
         self.window._refresh_btn.click()

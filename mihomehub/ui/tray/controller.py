@@ -153,6 +153,7 @@ class TrayController:
             state = self._main._access_state()
         self._quick.set_access_state(state)
         self._quick.manage_requested.connect(self._on_manage)
+        self._quick.power_changed.connect(self._main._on_board_power_changed)
         self._quick.open_device_requested.connect(self._on_open_device)
         self._quick.remove_tray_item_requested.connect(self._main._remove_tray_item)
         self._quick.speaker_changed.connect(self._main._update_voice_fab)

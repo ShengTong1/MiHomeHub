@@ -140,6 +140,10 @@ def panel_status(device, states):
     return f'全部开启 · {count} 路' if count == len(values) else f'部分开启 · {count} 路'
 
 
+def presence_label(online):
+    return "未知" if online is None else "在线" if online else "离线"
+
+
 def device_subtitle(device, metrics=None, states=None,
                     show_room: bool = True, show_metric: bool = True,
                     show_status: bool = True) -> str:
@@ -154,12 +158,13 @@ def device_subtitle(device, metrics=None, states=None,
     if show_room and room:
         parts.append(room)
     if not device.online:
-        if show_status:
-            parts.append('离线')
+        if show_status or device.online is None:
+            parts.append(presence_label(device.online))
         return ' · '.join(parts)
     if device.switch_channels:
         if show_metric and metrics:
-            parts.append(f'设备温度 {metrics}')
+            parts.append(f'设备温度 {metrics}' if re.fullmatch(r'[+-]?[\d.]+°C', str(metrics))
+                         else str(metrics))
         # 分路开关状态属于功能状态，不受「显示在线状态」开关影响
         status = panel_status(device, states or {})
         if status:

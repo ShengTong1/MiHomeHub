@@ -32,6 +32,7 @@ class BoardHost(QObject):
         # 最新电源状态缓存：删除/重载卡片后 refresh() 重推时，
         # 其余卡片的开关状态不会被空 known_power 清成未知
         self._last_power: dict = {}
+        self._last_metrics: dict = {}
         # 启动自检：修复跨板重复归属（validate 内部只在有修复时写盘）
         try:
             boards_store.validate()
@@ -109,6 +110,8 @@ class BoardHost(QObject):
         self._devices = list(devices)
         if known_power is not None:
             self._last_power = dict(known_power)
+        if metrics is not None:
+            self._last_metrics = dict(metrics)
         changed = boards_store.reconcile(devices)
         for w in self.instances():
             try:
@@ -119,6 +122,16 @@ class BoardHost(QObject):
                 pass
         if changed:
             self.boards_changed.emit()
+
+    def set_metrics(self, metrics):
+        self._last_metrics = dict(metrics)
+        for board in self.instances():
+            board.set_metrics(metrics)
+
+    def apply_power_states(self, states):
+        self._last_power.update(states)
+        for board in self.instances():
+            board.apply_power_states(states)
 
     def devices(self) -> list:
         return self._devices
@@ -134,6 +147,7 @@ class BoardHost(QObject):
         for w in self.instances():
             try:
                 w.set_devices(self._devices, power)
+                w.set_metrics(self._last_metrics)
             except Exception:
                 pass
 
@@ -187,6 +201,7 @@ class BoardHost(QObject):
         if w is not None:
             # 新建卡片时回填已缓存的电源状态，避免开关显示成未知等下一轮轮询
             w.set_devices(self._devices, self._last_power or {})
+            w.set_metrics(self._last_metrics)
         board_store.set_enabled(True)
         self.apply_visibility()
         self.boards_changed.emit()

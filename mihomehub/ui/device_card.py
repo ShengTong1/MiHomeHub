@@ -247,21 +247,21 @@ class DeviceCard(SiRowCard):
             Qt.TransformationMode.SmoothTransformation))
         self._icon_label.show()
 
-    def set_power_state(self, state: bool) -> None:
-        if not supports_card_power(self.device):
+    def set_power_state(self, state: bool | None) -> None:
+        if state is None or not self._online or not supports_card_power(self.device):
+            self._power_btn.set_state(None)
             self._power_btn.hide()
             return
         # 能设置状态即证明设备具备开关能力，电源钮随之可见
         self._power_btn.set_state(state)
         self._power_btn.show()
 
-    def set_online(self, online: bool) -> None:
+    def set_online(self, online: bool | None) -> None:
         """在线状态变化时就地重绘，不重建卡片。
         设备断线重连后云端 isOnline 会变，但卡片是建列表时一次性构造的；
         之前没有这个入口，重连后卡片会一直停在灰置「离线」上，只能重启
         程序才恢复。这里把颜色、副标题、电源钮和光标一起刷新。
         """
-        online = bool(online)
         if online == self._online:
             return
         self._online = online
@@ -275,7 +275,9 @@ class DeviceCard(SiRowCard):
         self._sub_label.setStyleSheet(
             f"color: {sub_color}; background: transparent; font-size: 9pt;")
         self._power_btn.set_online(online)
-        self._power_btn.setEnabled(online)
+        self._power_btn.setEnabled(bool(online))
+        if self._play_btn is not None:
+            self._play_btn.setEnabled(bool(online))
         if not online:
             self._power_btn.hide()
             self._metrics_text = None

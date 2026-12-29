@@ -268,12 +268,15 @@ class LightControlDialog(QWidget):
                 self._read_pending = False
                 if not self._busy and revision == self._interaction_revision and not any(
                         slider.isSliderDown() for slider in self._sliders.values()):
-                    self._values.update(values)
+                    self._values.update({name: values.get(name) for name in names})
                     self._render()
         def failure(error):
             if self._alive():
                 self._read_pending = False
-                self._failed(error)
+                if revision == self._interaction_revision and not self._busy:
+                    self._values.clear()
+                    self._render()
+                    self._failed(error)
         self._jobs.submit(lambda: self._service.read_props(self.device.did, names),
                           on_success=success, on_error=failure)
 
@@ -292,6 +295,7 @@ class LightControlDialog(QWidget):
             value = self._values.get(prop.name)
             slider.setEnabled(enabled and value is not None and not self._busy)
             if value is None:
+                self._labels[kind].setText("—")
                 continue
             low, high = prop.range[:2]
             fraction = value / high if kind == 'brightness' else (value - low) / (high - low)

@@ -277,20 +277,24 @@ class PowerRowSection(QFrame):
         lay.addStretch(1)
         self.setFixedHeight(76)
         self.setMinimumHeight(76)
-        self._apply(False)
+        self._apply(None if prop.readable else False)
 
     def _toggle(self) -> None:
-        new_state = not bool(self._current)
+        if self._current is None:
+            return
+        new_state = not self._current
         self._apply(new_state)
         self._write(new_state)
 
-    def _apply(self, state: bool) -> None:
+    def _apply(self, state: bool | None) -> None:
         self._current = state
         self._circle.set_state(state)
-        self._state.setText("已开启" if state else "已关闭")
+        self._circle.setEnabled(state is not None)
+        self._state.setText("状态未知" if state is None else "已开启" if state else "已关闭")
 
     def refresh_value(self, value: Any) -> None:
-        self._apply(bool(value))
+        from mihomehub.core.service import parse_flag
+        self._apply(parse_flag(value))
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt 命名约定)
         if event.button() == Qt.LeftButton:
@@ -338,7 +342,7 @@ class SliderSection(QFrame):
         lay.addWidget(title_host)
         lay.addWidget(self._slider)
         self.setMinimumHeight(104)
-        self._update_value_text(low)
+        self._value_label.setText("—")
 
     def _on_preview(self, value: int) -> None:
         self._update_value_text(value)
@@ -357,8 +361,9 @@ class SliderSection(QFrame):
         # 因此设值后手动调用其内部回调让轨道视觉跟随真实值
         try:
             n = int(value)
-        except (TypeError, ValueError):
-            n = 0
+        except (TypeError, ValueError, OverflowError):
+            self._value_label.setText("—")
+            return
         self._slider.blockSignals(True)
         try:
             self._slider.setValue(n)
@@ -676,7 +681,12 @@ class GroupSection(QFrame):
             child.setEnabled(state)
 
     def refresh_value(self, value: Any) -> None:
-        state = bool(value)
+        from mihomehub.core.service import parse_flag
+        state = parse_flag(value)
+        self._switch.setVisible(state is not None)
+        if state is None:
+            self._set_children_enabled(False)
+            return
         self._switch.blockSignals(True)
         try:
             self._switch.setChecked(state)
@@ -740,6 +750,9 @@ def _format_display(value: Any, prop: PropInfo | None = None) -> str:
                 return str(text)
     # 常见传感器/统计属性补单位，让裸数值可读
     if prop is not None and prop.type in ("int", "uint", "float"):
+        from mihomehub.core.service import ENVIRONMENT, format_metric
+        if prop.name in ENVIRONMENT:
+            return format_metric(prop.name, value)
         unit = _PROP_UNITS.get(prop.name)
         if unit is not None:
             return f"{value}{unit}"
