@@ -11,7 +11,7 @@
   `SiColors.CARD` 等语义色——SiColors 经元类动态代理当前调色板，
   主题切换后新构建的控件自动取到新值；
 - 内联样式是构造时求值的 f-string，已显示的界面在切换主题后由
-  调用方重建（卡片网格/托盘行/工作台均为可重建结构）；
+  调用方刷新（设备卡片原位换色，托盘快捷窗口重建）；
 - 全局 QSS 由 build_qss() 生成，切换时整块替换。
 """
 
@@ -248,6 +248,10 @@ def current_accent() -> str:
 
 
 def accent_colors() -> dict[str, str]:
+    return _accent_values(_accent, _current)
+
+
+def _accent_values(_accent: str, _current: str) -> dict[str, str]:
     if _accent.startswith("#"):
         main, hover, pressed, ink, surface, border, on_color = _custom_accent_colors(_accent, _current)
     else:
@@ -381,7 +385,13 @@ def set_theme(theme: str) -> None:
 
 
 def palette() -> dict[str, str]:
-    values = {**PALETTES[_current], **accent_colors()}
+    # QSS 构造器会追加键，公开接口始终返回独立副本。
+    return _palette(_current, _accent, _bg_override).copy()
+
+
+@lru_cache(maxsize=32)
+def _palette(_current: str, _accent: str, _bg_override: str | None) -> dict[str, str]:
+    values = {**PALETTES[_current], **_accent_values(_accent, _current)}
     if _bg_override:
         base = QColor(_bg_override)
         if base.isValid():
@@ -433,7 +443,7 @@ class _PaletteMeta(type):
 
     def __getattr__(cls, name: str) -> str:
         try:
-            return palette()[name]
+            return _palette(_current, _accent, _bg_override)[name]
         except KeyError:
             raise AttributeError(
                 f"SiColors 无此语义色: {name}，可用键见 PALETTES") from None
@@ -746,7 +756,9 @@ def sync_siui_colors() -> None:
     # 原地链到新色组而非重新绑定：siui 控件构造时缓存了色组引用，
     # 重新绑定会让未重建的旧控件继续用旧调色板
     group = SiGlobal.siui.colors
-    reference = getattr(group, "reference", None)
+    # 保留原始回退色组，避免每次预览都把上一套主题串进引用链。
+    if not hasattr(group, "_mihome_base_reference"):
+        group._mihome_base_reference = group.reference
     fresh = DarkColorGroup() if _current == "dark" else BrightColorGroup()
     fresh.assign(SiColor.THEME, SiColors.THEME)
     fresh.assign(SiColor.THEME_TRANSITION_A, SiColors.THEME)
@@ -754,8 +766,7 @@ def sync_siui_colors() -> None:
     fresh.assign(SiColor.SVG_THEME, SiColors.THEME)
     group.valid_state = False  # 本组命中即转 reference，绕过陈旧覆盖
     group.reference = fresh
-    if reference is not None:
-        fresh.reference = reference
+    fresh.reference = group._mihome_base_reference
     # 图标包默认色：浅色底上用深灰
     SiGlobal.siui.iconpack.setDefaultColor("#D1CBD4" if _current == "dark" else "#5f6368")
 

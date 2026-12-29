@@ -1090,7 +1090,7 @@ class WidgetsBoard(QWidget):
     def palette(self) -> "_BoardPalette":
         return self._palette
 
-    def set_bg(self, color: str | None, *, persist: bool = True) -> None:
+    def set_bg(self, color: str | None, *, persist: bool = True, refresh: bool = True) -> None:
         """设置背景色：None = 跟随主题，'#rrggbb' = 固定色。
 
         persist=False 给管理对话框做实时预览用（对话框自己负责落盘）。
@@ -1100,8 +1100,8 @@ class WidgetsBoard(QWidget):
         self._bg = color
         if persist:
             self._store.set_bg(color)
-        self._palette = _BoardPalette(self._bg)
-        self._apply_styles()
+        if refresh:
+            self.retheme()
 
     def bg(self) -> str | None:
         return self._bg

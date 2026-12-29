@@ -88,7 +88,6 @@ class DeviceCard(SiRowCard):
         self._power_btn.hide()
         self._power_btn.set_online(self._online)
 
-        name_color = SiColors.INFO_TEXT if self._online else SiColors.OFFLINE_TEXT
         self._display_name = device_title(device)
         self._name_label = QLabel(self._display_name)
         self._name_label.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Medium))
@@ -98,9 +97,6 @@ class DeviceCard(SiRowCard):
         # 名称由 _update_elided_name 手工折成最多两行并省略：交给
         # QLabel wordWrap 会顶到第三行，把副标题挤出卡片。
         self._name_label.setWordWrap(False)
-        self._name_label.setStyleSheet(
-            f"color: {name_color}; background: transparent; font-size: 10.2pt; font-weight: 500;")
-
         # 柔和投影：模糊半径刻意小于四边留白（见 paintEvent），阴影完全
         # 落在控件内部，不会被父控件裁成直角边。
         if _SHADOW_MAX > 0:
@@ -118,9 +114,7 @@ class DeviceCard(SiRowCard):
         self._sub_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._sub_lines = 1
         self._sub_full_text = self._sub_text()
-        sub_color = SiColors.TEXT_SECONDARY if self._online else SiColors.OFFLINE_SUB
-        self._sub_label.setStyleSheet(
-            f"color: {sub_color}; background: transparent; font-size: 9pt;")
+        self._apply_label_colors()
         # 离线卡片电源钮不可操作
         if not self._online:
             self._power_btn.setEnabled(False)
@@ -144,8 +138,8 @@ class DeviceCard(SiRowCard):
         }
         icon = next((value for key, value in model_icons.items() if key in device.model),
                     "mdi.devices")
-        self._icon_label.setPixmap(
-            qta.icon(icon, color=SiColors.THEME_DIM).pixmap(24, 24))
+        self._fallback_icon = icon
+        self._apply_fallback_icon()
 
         # 左侧文字列整体垂直居中，与右侧电源钮同一水平轴
         text_col = QWidget()
@@ -242,6 +236,7 @@ class DeviceCard(SiRowCard):
                         dark += 1
         if opaque and dark / opaque > 0.7:
             return
+        self._fallback_icon = None
         self._icon_label.setPixmap(pixmap.scaled(
             _ICON_SIZE, _ICON_SIZE, Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
@@ -256,6 +251,29 @@ class DeviceCard(SiRowCard):
         self._power_btn.set_state(state)
         self._power_btn.show()
 
+    def _apply_label_colors(self) -> None:
+        name = SiColors.INFO_TEXT if self._online else SiColors.OFFLINE_TEXT
+        sub = SiColors.TEXT_SECONDARY if self._online else SiColors.OFFLINE_SUB
+        for label, color, font in (
+            (self._name_label, name, "10.2pt; font-weight: 500"),
+            (self._sub_label, sub, "9pt"),
+        ):
+            style = f"color: {color}; background: transparent; font-size: {font};"
+            if label.styleSheet() != style:
+                label.setStyleSheet(style)
+
+    def _apply_fallback_icon(self) -> None:
+        if self._fallback_icon:
+            self._icon_label.setPixmap(
+                qta.icon(self._fallback_icon, color=SiColors.THEME_DIM).pixmap(24, 24))
+
+    def retheme(self) -> None:
+        """保留产品图、读数、开关和忙碌状态，只更新配色。"""
+        self._apply_card_color()
+        self._apply_label_colors()
+        self._apply_fallback_icon()
+        self._power_btn._apply()
+
     def set_online(self, online: bool | None) -> None:
         """在线状态变化时就地重绘，不重建卡片。
         设备断线重连后云端 isOnline 会变，但卡片是建列表时一次性构造的；
@@ -266,14 +284,8 @@ class DeviceCard(SiRowCard):
             return
         self._online = online
         self.device.online = online
-        self.style_data.background_color = QColor(
-            SiColors.CARD if online else SiColors.OFFLINE_CARD)
-        name_color = SiColors.INFO_TEXT if online else SiColors.OFFLINE_TEXT
-        sub_color = SiColors.TEXT_SECONDARY if online else SiColors.OFFLINE_SUB
-        self._name_label.setStyleSheet(
-            f"color: {name_color}; background: transparent; font-size: 10.2pt; font-weight: 500;")
-        self._sub_label.setStyleSheet(
-            f"color: {sub_color}; background: transparent; font-size: 9pt;")
+        self._apply_card_color()
+        self._apply_label_colors()
         self._power_btn.set_online(online)
         self._power_btn.setEnabled(bool(online))
         if self._play_btn is not None:

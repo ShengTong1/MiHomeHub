@@ -776,41 +776,22 @@ class MainWindow(QMainWindow):
         self._update_refresh_icon()
 
     def apply_theme_mode(self, mode: str) -> None:
-        """设置页切换主题入口：应用后经 theme_changed 信号触发重建。"""
         self._theme_ctrl.set_mode(mode)
 
     def apply_theme_color(self, color: str) -> None:
-        """主题色即时预览：单次全局样式应用 + 单次结构重建。
-
-        set_accent 内部 apply_theme 后经 theme_changed 信号触发唯一的
-        一次 _on_theme_changed；此前本方法又手动 apply_theme +
-        _on_theme_changed 一遍，加上设置页自身的 apply_theme 与
-        apply_app_bg，一次点击最多五遍全量 QSS 重排 + 三遍网格重建，
-        是切色延迟近 2 秒的根因，已收敛为单遍。
-        """
         self._theme_ctrl.set_accent(color)
 
-    def apply_app_bg(self, color) -> None:
-        """设置页「背景颜色」：统一控制主窗口与桌面卡片底色。
-
-        color 为 "#rrggbb" 时覆盖主题底色；None 表示跟随主题。
-        改的是 SiColors 调色板里的 WINDOW_BG/WINDOW_BG_SOFT，因此
-        所有按主题取色的窗口、卡片、弹窗会一起联动，不会出现
-        「主窗口变了、弹窗还是旧底色」的割裂感。
-        """
-        from mihomehub.core import settings_store as _settings
-        from mihomehub.ui import si_theme, theme_service
+    def apply_app_bg(self, color, *, mode=None, accent=None) -> None:
+        """底色、明暗与可选的强调色一起提交，预览期间不读取旧配置。"""
+        from mihomehub.ui import si_theme
         si_theme.set_window_bg_override(color)
-        if getattr(self, "_board", None) is not None:
+        if self._board is not None:
             try:
-                self._board.set_bg(color, persist=False)
+                # 下面的主题广播统一刷新桌面卡片。
+                self._board.set_bg(color, persist=False, refresh=False)
             except Exception:
                 logger.warning("卡片底色预览失败", exc_info=True)
-        try:
-            theme_service.apply_theme(_settings.get_theme_mode(), None)
-        except Exception:
-            logger.warning("背景色全局样式刷新失败", exc_info=True)
-        self._on_theme_changed(si_theme.current_theme())
+        self._theme_ctrl.set_mode(mode or self._theme_ctrl.mode(), accent)
 
     def preview_density(self, density: str) -> None:
         """设置页「主界面分布」实时预览：落档位并复用现有卡片重排。
@@ -829,10 +810,12 @@ class MainWindow(QMainWindow):
             self._tray.apply_system_icon_theme(scheme)
 
     def _on_theme_changed(self, theme: str) -> None:
-        """主题切换广播：重建可重建结构并刷新固定件。"""
+        """保留网格与房间选择。主题变化不需要重新探测设备。"""
         self._reapply_chrome_styles()
-        self._rebuild_tabs()
-        self._rebuild_grid()
+        for tab in self._tab_buttons.values():
+            tab.update()
+        for card in self._cards.values():
+            card.retheme()
         self._update_count_label()
         self._voice_fab.retheme()
         board = getattr(self, "_board", None)
@@ -853,13 +836,11 @@ class MainWindow(QMainWindow):
         # 曾定义完整却无人调用，管理窗颜色停留旧主题）。
         from PySide6.QtWidgets import QApplication
         for w in QApplication.topLevelWidgets():
-            if w.isVisible() and callable(getattr(w, "retheme", None)):
+            if w is not board and w.isVisible() and callable(getattr(w, "retheme", None)):
                 try:
                     w.retheme()
                 except Exception:
                     logger.warning("顶层窗口主题刷新失败", exc_info=True)
-        if self._all_devices:
-            self._refresh_power_states(force=False)
         self._sync_access_ui()
 
     # ---------- 内嵌标题栏与窗口操作 ----------

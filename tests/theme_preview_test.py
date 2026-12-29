@@ -1,0 +1,86 @@
+﻿"""主题预览的调色板隔离、单次广播与卡片复用。"""
+from unittest.mock import Mock
+
+import pytest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from mihomehub.core.models import DeviceInfo
+from mihomehub.ui import si_theme as theme
+from mihomehub.ui import theme_service
+from mihomehub.ui.device_card import DeviceCard
+from mihomehub.ui.main_window import MainWindow
+from mihomehub.ui.settings_dialog import SettingsDialog
+
+
+@pytest.fixture(autouse=True)
+def restore_theme():
+    app = QApplication.instance() or QApplication([])
+    before = theme.current_theme(), theme.current_accent(), theme.window_bg_override()
+    yield app
+    theme.set_theme(before[0])
+    theme.set_accent(before[1])
+    theme.set_window_bg_override(before[2])
+    theme.sync_siui_colors()
+
+
+@pytest.mark.parametrize("mode", ["light", "dark", "system"])
+@pytest.mark.parametrize("accent", ["blue", "#AABBCC"])
+def test_palette_cache_tracks_all_inputs(mode, accent):
+    theme.set_theme(theme_service.effective_theme(mode))
+    theme.set_accent(accent)
+    for bg in ("#20242A", "#F5F2EC", None, "#20242A"):
+        theme.set_window_bg_override(bg)
+        values = theme.palette()
+        expected = bg.lower() if bg else theme.PALETTES[theme.current_theme()]["WINDOW_BG"]
+        assert values["WINDOW_BG"] == expected
+        assert values["THEME"] == theme.accent_colors()["THEME"]
+        values.clear()
+        assert theme.SiColors.WINDOW_BG == expected
+        assert expected in theme.build_qss()
+
+
+def test_color_group_does_not_retain_preview_history():
+    from mihomehub.siui.core import SiGlobal
+    theme.sync_siui_colors()
+    base = SiGlobal.siui.colors.reference.reference
+    for mode in ("dark", "light", "dark"):
+        theme.set_theme(mode)
+        theme.sync_siui_colors()
+        assert SiGlobal.siui.colors.reference.reference is base
+
+
+def test_background_preview_and_cancel_are_atomic(monkeypatch):
+    from mihomehub.core import board_store, settings_store
+    monkeypatch.setattr(board_store, "get_bg", lambda: None)
+    monkeypatch.setattr(settings_store, "get_theme_mode", lambda: "system")
+    monkeypatch.setattr(settings_store, "get_theme_color", lambda: "green")
+    host = QWidget()
+    host.apply_app_bg = Mock()
+    host.apply_theme_color = Mock()
+    dialog = SettingsDialog(host)
+    dialog._on_bg_selected("#20242A")
+    dialog._on_bg_selected("#20242a")
+    assert dialog._commit_bg_edit()
+    host.apply_app_bg.assert_called_once_with("#20242A", mode="dark")
+    dialog._on_color_selected("blue")
+    dialog.reject()
+    assert host.apply_app_bg.call_count == 2
+    host.apply_app_bg.assert_called_with(None, mode="system", accent="green")
+    host.deleteLater()
+
+
+def test_theme_change_keeps_grid_without_device_io(monkeypatch):
+    monkeypatch.setattr(QApplication, "topLevelWidgets", lambda: [])
+    host = Mock(_tray=None, _board=None, _tab_buttons={})
+    card = DeviceCard(DeviceInfo("fake", "测试", "test.light", "家", "客厅", True))
+    host._cards = {"fake": card}
+    card.set_metrics("23°C")
+    card.set_busy(True)
+    theme.set_window_bg_override("#20242a")
+    MainWindow._on_theme_changed(host, "dark")
+    host._rebuild_grid.assert_not_called()
+    host._refresh_power_states.assert_not_called()
+    assert card._busy and card._metrics_text == "23°C"
+    assert card.style_data.background_color.name() == theme.SiColors.CARD
+    assert theme.SiColors.INFO_TEXT in card._name_label.styleSheet()
+    card.deleteLater()

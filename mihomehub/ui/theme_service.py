@@ -28,6 +28,10 @@ class _TooltipStyleFilter(QObject):
     """统一禁用菜单、下拉列表和悬停提示的原生硬阴影。"""
 
     def eventFilter(self, obj, event):
+        # 全局过滤器会收到每个控件的 StyleChange、布局和绘制事件。
+        # 只有首次装饰或显示弹窗时才需要跨 Qt 边界查询对象类型。
+        if event.type() not in (QEvent.Type.Polish, QEvent.Type.Show):
+            return False
         is_tooltip = obj.metaObject().className() == "QTipLabel"
         is_popup = (isinstance(obj, QWidget) and
                     (isinstance(obj, QMenu) or obj.windowType() == Qt.Popup))
@@ -136,7 +140,16 @@ def apply_theme(mode: str, accent: str | None = None) -> str:
             from PySide6.QtGui import QFont
             from PySide6.QtWidgets import QToolTip
             QToolTip.setFont(QFont("Microsoft YaHei UI", 8))
-            app.setStyleSheet(si_theme.build_qss())
+            qss = si_theme.build_qss()
+            if app.styleSheet() != qss:
+                # 同步重设现有控件样式会派发大量事件。此时没有弹窗交互，
+                # 暂停全局 Python 过滤器，避免所有事件都跨越 Qt/Python。
+                tooltip_filter = app._mihome_tooltip_filter
+                app.removeEventFilter(tooltip_filter)
+                try:
+                    app.setStyleSheet(qss)
+                finally:
+                    app.installEventFilter(tooltip_filter)
             for window in app.topLevelWidgets():
                 if window.metaObject().className() == 'QTipLabel':
                     _TooltipStyleFilter._style_tooltip(window)
@@ -165,10 +178,10 @@ class ThemeController(QObject):
     def mode(self) -> str:
         return self._mode
 
-    def set_mode(self, mode: str) -> str:
+    def set_mode(self, mode: str, accent: str | None = None) -> str:
         """切换设置模式并立即应用；返回实际生效主题。"""
         self._mode = mode
-        theme = apply_theme(mode)
+        theme = apply_theme(mode, accent)
         self.theme_changed.emit(theme)
         return theme
 

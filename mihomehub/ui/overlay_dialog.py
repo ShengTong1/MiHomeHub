@@ -190,7 +190,9 @@ class OverlayDialog(QDialog):
         面板样式是构造时求值的内联样式，子控件自身样式表优先于
         窗口级，主题切换必须对控件自身重设。
         """
-        self._panel.setStyleSheet(self._panel_qss())
+        style = self._panel_qss()
+        if self._panel.styleSheet() != style:
+            self._panel.setStyleSheet(style)
         # 关闭按钮配色随主题（曾为导入期冻结的深色字面量）
         if getattr(self, "_close_btn", None) is not None:
             self._close_btn.setStyleSheet(self._close_button_qss())

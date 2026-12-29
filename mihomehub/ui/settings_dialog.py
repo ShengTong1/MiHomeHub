@@ -295,10 +295,8 @@ class SettingsDialog(OverlayDialog):
         mode_row = QHBoxLayout(box)
         mode_row.setContentsMargins(0, 0, 0, 0)
         mode_row.setSpacing(8)
-        mode_tag = QLabel("明暗")
-        mode_tag.setStyleSheet(
-            f"background: transparent; color: {SiColors.TEXT_SECONDARY}; font-size: 8pt;")
-        mode_row.addWidget(mode_tag)
+        self._mode_tag = QLabel("明暗")
+        mode_row.addWidget(self._mode_tag)
         mode_row.addWidget(self._theme_combo)
         mode_row.addStretch(1)
         # 「明暗」行已删除：底色直接决定界面明暗（浅底→浅色、深底→深色、
@@ -400,10 +398,8 @@ class SettingsDialog(OverlayDialog):
             chip.setProperty("bgKind", _kind)
             self._bg_buttons[key] = chip
             bg_row.addWidget(chip)
-        _bg_custom_label = QLabel("自定义")
-        _bg_custom_label.setStyleSheet(
-            f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
-        bg_row.addWidget(_bg_custom_label)
+        self._bg_custom_label = QLabel("自定义")
+        bg_row.addWidget(self._bg_custom_label)
         # 与「主题色」行一致：标签 + 可点色块 + HEX 输入框
         self._bg_swatch = QPushButton()
         self._bg_swatch.setFixedSize(20, 20)
@@ -688,6 +684,7 @@ class SettingsDialog(OverlayDialog):
                 f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 10pt;")
         for desc in (self._tray_desc, self._start_min_desc, self._fab_desc,
                      self._theme_desc, self._color_desc, self._autostart_desc,
+                     self._bg_custom_label, self._mode_tag,
                      self._hide_desc, self._scale_desc,
                      self._update_desc, self._density_desc):
             desc.setStyleSheet(
@@ -791,28 +788,13 @@ class SettingsDialog(OverlayDialog):
             return
         self._pending_color = color
         win = self.parent()
-        # 主题色整体联动走主窗口单次通道：apply_theme_color 内部
-        # set_accent 应用一次全局 QSS，theme_changed 信号触发唯一一次
-        # 结构重建。此前本函数自行 apply_theme 一遍、再调
-        # win.apply_theme_color（内部又两遍）与 apply_app_bg（一遍），
-        # 一次点击共五遍全量 QSS 重排 + 三遍网格重建，是切色延迟近
-        # 2 秒的根因；收敛为单遍后点击即时换色。
         if hasattr(win, "apply_theme_color"):
+            # 可见设置窗随主窗口的主题广播同步刷新一次。
             win.apply_theme_color(color)
         else:
-            # 无主窗口（offscreen 测试）兜底：仍需落全局强调色供色块渲染
-            try:
-                from mihomehub.ui import si_theme, theme_service
-                si_theme.set_accent(color)
-                theme_service.apply_theme(self._effective_mode(), color)
-            except Exception:
-                pass
-        # 不再调 apply_app_bg：底色 override 状态在 si_theme 中持久，
-        # set_accent 的 apply_theme 已带底色重建一次，无需重复
-        self.retheme()
-        self._apply_bg_chip_style()
-        self._refresh_bg_buttons()
-        self._on_custom_text_changed(self._custom_edit.text())
+            from mihomehub.ui import theme_service
+            theme_service.apply_theme(self._effective_mode(), color)
+            self.retheme()
 
     def _on_custom_text_changed(self, text: str) -> None:
         value = settings_store.normalize_theme_color(text)
@@ -880,9 +862,7 @@ class SettingsDialog(OverlayDialog):
         from mihomehub.ui.color_picker_dialog import CompactColorDialog
         picker = CompactColorDialog("自定义底色", self._pending_bg or "#F5F2EC", self)
         if picker.exec() == QDialog.DialogCode.Accepted:
-            self._pending_bg = picker.selected_color().upper()
-            self._refresh_bg_buttons()
-            self._apply_bg_preview()
+            self._on_bg_selected(picker.selected_color().upper())
 
     def _apply_bg_chip_style(self) -> None:
         """背景预设与主题色预设共用同一套 chip 样式，避免两行观感不一。"""
@@ -921,6 +901,9 @@ class SettingsDialog(OverlayDialog):
         return
 
     def _on_bg_selected(self, value) -> None:
+        if (value or "").lower() == (self._pending_bg or "").lower():
+            self._refresh_bg_buttons()
+            return
         self._pending_bg = value
         self._refresh_bg_buttons()
         self._apply_bg_preview()
@@ -932,35 +915,27 @@ class SettingsDialog(OverlayDialog):
         if len(value) == 7:
             color = QColor(value)
             if color.isValid():
-                self._pending_bg = color.name()
-                self._refresh_bg_buttons()
-                self._apply_bg_preview()
+                self._on_bg_selected(color.name())
 
     def _commit_bg_edit(self) -> bool:
         value = self._bg_edit.text().strip()
         if not value:
-            self._pending_bg = None
-            self._refresh_bg_buttons()
-            self._apply_bg_preview()
+            self._on_bg_selected(None)
             return True
-        if not value.startswith("#"):
-            value = "#" + value
-        color = QColor(value)
+        color = QColor(value if value.startswith("#") else "#" + value)
         if not color.isValid():
             self._bg_edit.setFocus()
             return False
-        self._pending_bg = color.name()
-        self._refresh_bg_buttons()
-        self._apply_bg_preview()
+        self._on_bg_selected(color.name())
         return True
 
     def _apply_bg_preview(self) -> None:
-        self._apply_dialog_backdrop()
+        self._pending_mode = self._effective_mode()
         win = self.parent()
         if hasattr(win, "apply_app_bg"):
-            win.apply_app_bg(self._pending_bg)
-        if hasattr(win, "apply_theme_mode"):
-            win.apply_theme_mode(self._effective_mode())
+            win.apply_app_bg(self._pending_bg, mode=self._pending_mode)
+        else:
+            self._apply_dialog_backdrop()
 
     def _effective_mode(self) -> str:
         """由底色亮度推导明暗：无底色→system；暗底→dark；亮底→light。"""
@@ -1115,16 +1090,14 @@ class SettingsDialog(OverlayDialog):
     def done(self, result) -> None:  # noqa: N802
         if self._color_picker is not None:
             self._color_picker.hide()
-        if result == QDialog.DialogCode.Rejected and self._pending_bg != self._original_bg:
-            self._pending_bg = self._original_bg
-            win = self.parent()
-            if hasattr(win, "apply_app_bg"):
-                win.apply_app_bg(self._original_bg)
-        if result == QDialog.DialogCode.Rejected and self._pending_color != self._original_color:
-            self._pending_color = self._original_color
-            win = self.parent()
-            if hasattr(win, "apply_theme_color"):
-                win.apply_theme_color(self._original_color)
+        if result == QDialog.DialogCode.Rejected:
+            original = (self._original_bg, self._original_mode, self._original_color)
+            if (self._pending_bg, self._pending_mode, self._pending_color) != original:
+                self._pending_bg, self._pending_mode, self._pending_color = original
+                win = self.parent()
+                if hasattr(win, "apply_app_bg"):
+                    win.apply_app_bg(self._original_bg, mode=self._original_mode,
+                                     accent=self._original_color)
         # 取消时还原为打开前的密度档位（选择时已实时预览）
         if result == QDialog.DialogCode.Rejected and self._pending_density != self._original_density:
             self._pending_density = self._original_density
@@ -1132,12 +1105,6 @@ class SettingsDialog(OverlayDialog):
             win = self.parent()
             if hasattr(win, "preview_density"):
                 win.preview_density(self._original_density)
-        # 取消时还原为打开前的主题（选择时已即时预览）
-        if result == QDialog.DialogCode.Rejected and self._pending_mode != self._original_mode:
-            self._pending_mode = self._original_mode
-            win = self.parent()
-            if hasattr(win, "apply_theme_mode"):
-                win.apply_theme_mode(self._original_mode)
         super().done(result)
 
     def _on_tray_toggled(self, enabled: bool) -> None:
