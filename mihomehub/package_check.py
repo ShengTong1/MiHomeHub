@@ -68,6 +68,9 @@ def check_startup(entrypoint, report_path, *, upgrade=False):
         def submit(self, *args, **kwargs):
             pass  # Never execute a credential, device or cloud operation.
 
+        def on_worker_stop(self, cleanup):
+            pass  # No worker or transport is started in the offline package check.
+
         def shutdown(self):
             pass
 
