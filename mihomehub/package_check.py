@@ -216,7 +216,10 @@ def _check_features(application, window, report_path, report):
                                           "模拟家庭", "书房", True))
     window._sync_access_ui()
     window._update_tray_devices()
-    dialog = SettingsDialog(window, devices=window._all_devices)
+    # 构造设置页时就隔离启动项读取，避免正式 Run 已开启时第一次点击变为关闭。
+    key = r"Software\MiHomeHubTest-" + uuid4().hex
+    with patch.object(store, "_RUN_KEY", key):
+        dialog = SettingsDialog(window, devices=window._all_devices)
     dialog.show()
     QTest.qWait(300)
     if not dialog._panel.grab().save(str(report_path.with_suffix(".theme.png"))):
@@ -235,7 +238,6 @@ def _check_features(application, window, report_path, report):
     report["checks"].append("theme-no-overflow-speaker-selected")
     if report["packaged"]:
         import winreg
-        key = r"Software\MiHomeHubTest-" + uuid4().hex
         with patch.object(store, "_RUN_KEY", key):
             try:
                 dialog._autostart_toggle.click()
@@ -248,7 +250,10 @@ def _check_features(application, window, report_path, report):
                 if store.get_autostart():
                     raise RuntimeError("Autostart removal failed")
             finally:
-                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+                except FileNotFoundError:
+                    pass
         report["checks"].append("isolated-run-register-remove")
     elif dialog._autostart_toggle.isEnabled():
         raise RuntimeError("Source must not register the Python interpreter")
