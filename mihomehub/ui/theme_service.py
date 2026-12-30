@@ -9,8 +9,9 @@
 """
 
 import logging
+import sys
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QMenu, QWidget
 
@@ -110,18 +111,31 @@ class _TooltipStyleFilter(QObject):
             pass
 
 
+def _windows_app_theme() -> str | None:
+    if sys.platform != "win32":
+        return None
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            value, kind = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            if kind == winreg.REG_DWORD and value in (0, 1):
+                return MODE_LIGHT if value else MODE_DARK
+    except OSError:
+        pass
+    return None
+
+
 def effective_theme(mode: str) -> str:
-    """把设置值解析为实际主题；跟随系统时读 Qt 色彩方案，未知回退深色。"""
+    """Windows 应用配色优先，避免将 Qt 的 Unknown 当作深色。"""
     if mode in si_theme.PALETTES:
         return mode
-    try:
-        scheme = QGuiApplication.styleHints().colorScheme()
-        from PySide6.QtCore import Qt
-        if scheme == Qt.ColorScheme.Light:
-            return "light"
-    except Exception:
-        pass
-    return "dark"
+    native = _windows_app_theme()
+    if native:
+        return native
+    if QGuiApplication.instance() and QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark:
+        return MODE_DARK
+    return MODE_LIGHT
 
 
 def apply_theme(mode: str, accent: str | None = None) -> str:
@@ -168,12 +182,18 @@ class ThemeController(QObject):
     theme_changed = Signal(str)  # 实际生效的主题名
     system_scheme_changed = Signal(str)  # 系统配色："dark" / "light"
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         from mihomehub.core.settings_store import get_theme_mode
         self._mode = get_theme_mode()
+        self._system_theme = effective_theme(MODE_SYSTEM)
         self._hints = QGuiApplication.styleHints()
-        self._hints.colorSchemeChanged.connect(self._on_system_scheme_changed)
+        self._hints.colorSchemeChanged.connect(self._sync_system_theme)
+        # 某些 Windows 平台插件仅返回 Unknown，也不会发出配色切换信号。
+        if sys.platform == "win32":
+            self._scheme_timer = QTimer(self)
+            self._scheme_timer.timeout.connect(self._sync_system_theme)
+            self._scheme_timer.start(3000)
 
     def mode(self) -> str:
         return self._mode
@@ -185,16 +205,14 @@ class ThemeController(QObject):
         self.theme_changed.emit(theme)
         return theme
 
-    def _on_system_scheme_changed(self, scheme) -> None:
-        from PySide6.QtCore import Qt
-
-        name = "light" if scheme == Qt.ColorScheme.Light else "dark"
-        self.system_scheme_changed.emit(name)
-        if self._mode != MODE_SYSTEM:
+    def _sync_system_theme(self) -> None:
+        theme = effective_theme(MODE_SYSTEM)
+        if theme == self._system_theme:
             return
-        theme = apply_theme(MODE_SYSTEM)
-        self.theme_changed.emit(theme)
-        logger.info("系统配色变化，跟随切换为 %s", theme)
+        self._system_theme = theme
+        self.system_scheme_changed.emit(theme)
+        if self._mode == MODE_SYSTEM and theme != si_theme.current_theme():
+            self.theme_changed.emit(apply_theme(theme))
 
     def set_accent(self, accent: str) -> None:
         theme = apply_theme(self._mode, accent)

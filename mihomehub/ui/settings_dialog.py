@@ -283,7 +283,7 @@ class SettingsDialog(OverlayDialog):
         self._update_bg_availability()
 
     def _build_mode_row(self) -> QWidget:
-        """明暗下拉（「明暗」标签行已删除，combo 保留供统一样式代码引用）。"""
+        """显示实际保存的配色模式，包括没有自定义底色的固定明暗模式。"""
         self._original_mode = settings_store.get_theme_mode()
         self._pending_mode = self._original_mode
         self._theme_combo = themed_combo(
@@ -299,9 +299,6 @@ class SettingsDialog(OverlayDialog):
         mode_row.addWidget(self._mode_tag)
         mode_row.addWidget(self._theme_combo)
         mode_row.addStretch(1)
-        # 「明暗」行已删除：底色直接决定界面明暗（浅底→浅色、深底→深色、
-        # 跟随系统→system），此处 combo 仅保留给统一样式代码引用，不显示。
-        self._theme_combo.setVisible(False)
         return box
 
     def _build_color_row(self, color_row: QHBoxLayout) -> None:
@@ -368,7 +365,8 @@ class SettingsDialog(OverlayDialog):
         bg_tag.setVisible(False)
         bg_row.addWidget(bg_tag)
         bg_row.addStretch(1)
-        self._original_bg = board_store.get_bg()
+        from mihomehub.ui.si_theme import compatible_background
+        self._original_bg = compatible_background(self._original_mode, board_store.get_bg())
         self._pending_bg = self._original_bg
         self._bg_group = QButtonGroup(self)
         self._bg_buttons = {}
@@ -775,11 +773,11 @@ class SettingsDialog(OverlayDialog):
         if mode == self._pending_mode:
             return
         self._pending_mode = mode
-        # 明暗变化后重新校准底色可用性；当前底色不可用时回退「跟随主题」
-        self._update_bg_availability()
+        self._pending_bg = None
+        self._refresh_bg_buttons()
         win = self.parent()
-        if hasattr(win, "apply_theme_mode"):
-            win.apply_theme_mode(mode)
+        if hasattr(win, "apply_app_bg"):
+            win.apply_app_bg(None, mode=mode)
 
     def _on_color_selected(self, color: str) -> None:
         if color == "custom":
@@ -793,7 +791,7 @@ class SettingsDialog(OverlayDialog):
             win.apply_theme_color(color)
         else:
             from mihomehub.ui import theme_service
-            theme_service.apply_theme(self._effective_mode(), color)
+            theme_service.apply_theme(self._pending_mode, color)
             self.retheme()
 
     def _on_custom_text_changed(self, text: str) -> None:
@@ -931,6 +929,7 @@ class SettingsDialog(OverlayDialog):
 
     def _apply_bg_preview(self) -> None:
         self._pending_mode = self._effective_mode()
+        self._theme_combo.setCurrentText(_THEME_MODE_LABELS[self._pending_mode])
         win = self.parent()
         if hasattr(win, "apply_app_bg"):
             win.apply_app_bg(self._pending_bg, mode=self._pending_mode)
@@ -945,9 +944,8 @@ class SettingsDialog(OverlayDialog):
         color = QColor(bg)
         if not color.isValid():
             return "system"
-        lum = (0.2126 * color.red() + 0.7152 * color.green()
-               + 0.0722 * color.blue()) / 255.0
-        return "dark" if lum < 0.5 else "light"
+        from mihomehub.ui.si_theme import background_mode
+        return background_mode(bg)
 
     def _apply_dialog_backdrop(self) -> None:
         """让设置窗口本体的面板底色跟随所选底色，替代已删除的明暗栏。"""
@@ -1067,7 +1065,7 @@ class SettingsDialog(OverlayDialog):
         settings_store.set_voice_fab_enabled(self._voice_fab_toggle.isChecked())
         settings_store.set_hide_no_func_devices(self._hide_toggle.isChecked())
         settings_store.set_check_update_enabled(self._update_toggle.isChecked())
-        settings_store.set_theme_mode(self._effective_mode())
+        settings_store.set_theme_mode(self._pending_mode)
         settings_store.set_theme_color(self._pending_color)
         settings_store.set_custom_theme_color(self._custom_value)
         # 密度：预览时已实时落盘（见 preview_density），此处按 pending

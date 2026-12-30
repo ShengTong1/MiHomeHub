@@ -33,13 +33,34 @@ _MODES = {
 }
 _AC = {"air-conditioner", "aircondition", "airconditioner"}
 _PURIFIER = {"air-purifier", "airpurifier", "purifier", "airp"}
-_SET = r"(?:调节到|设置为|设置成|切换到|切换为|调为|调到|调成|设成|设为|设到|改成|换成|切到|设置|调)?"
-_ON = ("打开", "开启", "开一下", "启动", "开")
-_OFF = ("关闭", "关掉", "关上", "关一下", "关")
+_SET = r"(?:调整至|调整到|调节至|调至|调节到|设置为|设置成|切换到|切换为|调为|调到|调成|设成|设为|设到|改成|换成|切到|设置|调)?"
+_ON = ("打开", "开启", "点亮", "开亮", "开一下", "启动", "开")
+_OFF = ("关闭", "熄灭", "关掉", "关上", "关一下", "关")
 
 
 def _key(text):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text or "")).casefold()
+
+
+def _normalize_brightness(t):
+    # 仅转换亮度值，保留设备名、房间名中的数字。
+    match = re.fullmatch(r"(.+?亮度" + _SET + r")(百分之)?([零一二三四五六七八九十百两]+|[0-9]+)(%)?", t)
+    if not match:
+        return t
+    prefix, percent, number, unit = match.groups()
+    if not number.isascii():
+        digits = "零一二三四五六七八九"
+        number = number.replace("两", "二")
+        if number == "一百":
+            number = "100"
+        elif re.fullmatch(r"[一二三四五六七八九]?十[一二三四五六七八九]?", number):
+            tens, ones = number.split("十")
+            number = str(10 * digits.index(tens or "一") + digits.index(ones or "零"))
+        elif len(number) == 1 and number in digits:
+            number = str(digits.index(number))
+        else:
+            raise CommandError("亮度请使用 1% 到 100%")
+    return prefix + number + ("%" if percent or unit else "")
 
 
 def _intent(t):
@@ -109,7 +130,7 @@ def parse_command(text, devices, *, home=None, room=None):
     t = re.sub(r"^(?:(?:小爱同学|小爱|请|帮我|帮忙|麻烦|把|将|给)[,，]*)+", "", t)
     if len(t) > 100 or re.search(r"[，,。;；?？]|不要|别|然后|并且|同时|能否|是否", t):
         raise CommandError("请一次输入一条明确的设备指令")
-    target, kind, value, relative = _intent(t)
+    target, kind, value, relative = _intent(_normalize_brightness(t))
     if not target or target in {"全部", "所有", "全屋"}:
         raise CommandError("请指定设备名称")
     scores = [(d, _match(target, d)) for d in devices if not home or home == d.home_name]

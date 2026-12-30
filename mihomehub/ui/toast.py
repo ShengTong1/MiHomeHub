@@ -8,7 +8,7 @@
 """
 
 import shiboken6
-from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QWidget
 
@@ -34,7 +34,9 @@ class Toast(QFrame):
         self.setObjectName("toastCard")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(18, 12, 18, 12)
-        label = QLabel(text)
+        label = QLabel()
+        label.setTextFormat(Qt.PlainText)
+        label.setText(text)
         self._label = label
         label.setWordWrap(True)
         label.setFont(QFont("Microsoft YaHei UI", 10))
@@ -65,11 +67,13 @@ class Toast(QFrame):
             maximum = max(80, min(420, point.x() - 14 - 20))
         else:
             maximum = max(80, min(420, host.width() - 40))
-        natural = QFontMetrics(self._label.font()).horizontalAdvance(self._label.text()) + 38
+        natural = QFontMetrics(self._label.font()).horizontalAdvance(self._label.text()) + 46
         width = min(maximum, max(80, natural))
         self.setFixedWidth(width)
         self._label.setMaximumWidth(width - 38)
         self.adjustSize()
+        if getattr(host, "_voice_feedback", None) is self:
+            self.resize(width, self._label.heightForWidth(width - 38) + 28)
         x = max(16, host.width() - self.width() - 20)
         from mihomehub.ui.voice_fab import BOTTOM_RESERVED_HEIGHT
         bottom = BOTTOM_RESERVED_HEIGHT if hasattr(host, '_voice_fab') else 0
@@ -79,6 +83,11 @@ class Toast(QFrame):
         if beside_fab:
             x = max(16, point.x() - 14 - self.width())
             y = max(16, point.y() + (button.height() - self.height()) // 2)
+        feedback = getattr(host, "_voice_feedback", None)
+        if feedback is self and beside_fab:
+            y = max(12, point.y() - self.height() - 12)
+        elif feedback is not None and shiboken6.isValid(feedback) and feedback.isVisible():
+            y = max(12, feedback.y() - self.height() - 8)
         self.move(x, y)
 
     def eventFilter(self, obj, event):
@@ -98,3 +107,32 @@ class Toast(QFrame):
         anim.finished.connect(self.deleteLater)
         anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
+
+
+class VoiceFeedback(Toast):
+    """独立于普通通知，执行期间常驻，结果只在窗口可见时计时。"""
+
+    @classmethod
+    def show_message(cls, host, text, *, busy=False):
+        previous = getattr(host, "_voice_feedback", None)
+        if previous is not None and shiboken6.isValid(previous):
+            previous.hide()
+            previous.deleteLater()
+        card = host._voice_feedback = cls(host, text)
+        card._expiry = QTimer(card)
+        card._expiry.setSingleShot(True)
+        card._expiry.timeout.connect(card.deleteLater)
+        card._busy = busy
+        card._position()
+        card.show()
+        card.raise_()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._busy:
+            self._expiry.start(10000)
+        QTimer.singleShot(0, self, self._position)
+
+    def hideEvent(self, event):
+        self._expiry.stop()
+        super().hideEvent(event)

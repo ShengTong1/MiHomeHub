@@ -38,6 +38,7 @@ def fake_service():
 
 
 @pytest.mark.parametrize("text,on", [
+    ("点亮挂灯", True), ("熄灭挂灯", False),
     ("关闭显示器挂灯", False), ("小爱同学，请帮我把卧室的挂灯关掉！", False),
     ("打开桌面显示器挂灯", True), ("开启米家显示器挂灯2", True),
     ("打开XIAOMI.LIGHT.BAR2", True), ("关掉bar2", False),
@@ -51,6 +52,14 @@ def test_power_and_aliases(text, on):
 
 
 @pytest.mark.parametrize("text,did,key,value", [
+    ("将显示器挂灯亮度调整至20%", "light", "brightness", 20),
+    ("挂灯亮度调整到百分之二十", "light", "brightness", 20),
+    ("挂灯亮度调至一百％", "light", "brightness", 100),
+    ("挂灯亮度调到百分之九", "light", "brightness", 9),
+    ("挂灯亮度设为十一", "light", "brightness", 11),
+    ("挂灯亮度设置成 20%", "light", "brightness", 20),
+    ("挂灯亮度改成三十五%", "light", "brightness", 35),
+    ("挂灯亮度调成百分之20", "light", "brightness", 20),
     ("挂灯亮度调高", "light", "brightness", 70),
     ("调低挂灯亮度", "light", "brightness", 50),
     ("把显示器挂灯调暗一点", "light", "brightness", 50),

@@ -396,7 +396,7 @@ def _palette(_current: str, _accent: str, _bg_override: str | None) -> dict[str,
         base = QColor(_bg_override)
         if base.isValid():
             bg = base.name()
-            is_dark = _luminance(bg) < 0.5
+            is_dark = background_mode(bg) == "dark"
             # 底色覆盖时，整套中性色都从所选底色推导：窗口、卡片、弹窗、
             # 描边与文字深浅一起联动，避免「主窗口变了、设置页还是旧底色」。
             ref = PALETTES["dark" if is_dark else "light"]
@@ -422,6 +422,21 @@ def _palette(_current: str, _accent: str, _bg_override: str | None) -> dict[str,
             for key in ("DIALOG_BORDER_1", "DIALOG_BORDER_2"):
                 values[key] = values["LINE"]
     return values
+
+
+def background_mode(color: str) -> str:
+    base = QColor(color)
+    lum = (0.2126 * base.red() + 0.7152 * base.green() + 0.0722 * base.blue()) / 255
+    return "dark" if lum < 0.5 else "light"
+
+
+def compatible_background(mode: str, color: str | None) -> str | None:
+    """挂件可独立保存底色，旧底色不能覆盖应用的明暗设置。"""
+    if color and QColor(color).isValid():
+        derived = background_mode(color)
+        if mode == derived:
+            return color
+    return None
 
 
 def set_window_bg_override(color: str | None) -> None:

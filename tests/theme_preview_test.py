@@ -84,3 +84,40 @@ def test_theme_change_keeps_grid_without_device_io(monkeypatch):
     assert card.style_data.background_color.name() == theme.SiColors.CARD
     assert theme.SiColors.INFO_TEXT in card._name_label.styleSheet()
     card.deleteLater()
+
+@pytest.mark.parametrize("saved,system,background,expected", [
+    ("system", "light", "#20242a", "light"),
+    ("system", "dark", "#f5f2ec", "dark"),
+    ("light", "dark", None, "light"),
+    ("dark", "light", None, "dark"),
+    ("dark", "light", "#20242a", "dark"),
+])
+def test_saved_startup_theme_and_settings(monkeypatch, saved, system, background, expected):
+    from mihomehub.core import settings_store, board_store
+    monkeypatch.setattr(settings_store, "get_theme_mode", lambda: saved)
+    monkeypatch.setattr(board_store, "get_bg", lambda: background)
+    monkeypatch.setattr(theme_service, "_windows_app_theme", lambda: system)
+    theme_service.apply_theme(settings_store.get_theme_mode(), settings_store.get_theme_color())
+    controller = theme_service.ThemeController()
+    assert controller.mode() == saved
+    assert theme.current_theme() == expected
+    host = QWidget()
+    dialog = SettingsDialog(host)
+    assert dialog._pending_mode == saved
+    assert dialog._original_bg == (background if saved == "dark" else None)
+    system = "dark" if system == "light" else "light"
+    controller._sync_system_theme()
+    assert theme.current_theme() == (system if saved == "system" else saved)
+    host.deleteLater()
+    controller.deleteLater()
+
+
+def test_unknown_qt_scheme_fallback(monkeypatch):
+    from PySide6.QtCore import Qt
+    monkeypatch.setattr(theme_service, "_windows_app_theme", lambda: None)
+    hints = Mock()
+    monkeypatch.setattr(theme_service.QGuiApplication, "styleHints", lambda: hints)
+    hints.colorScheme.return_value = Qt.ColorScheme.Unknown
+    assert theme_service.effective_theme("system") == "light"
+    hints.colorScheme.return_value = Qt.ColorScheme.Dark
+    assert theme_service.effective_theme("system") == "dark"

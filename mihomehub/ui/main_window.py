@@ -53,7 +53,7 @@ from mihomehub.ui.glass_button import GlassButton
 from mihomehub.ui import floating_tip
 from mihomehub.ui.si_theme import SiColors, themed_switch
 from mihomehub.ui.room_tabs import RoomTabStrip, RoomTab, build_room_menu
-from mihomehub.ui.toast import Toast
+from mihomehub.ui.toast import Toast, VoiceFeedback
 from mihomehub.ui.tray import TrayController, TrayManagerDialog
 from mihomehub.ui.voice_fab import VoiceFab, BOTTOM_RESERVED_HEIGHT
 from mihomehub.ui.footer_bar import FooterBar
@@ -68,6 +68,7 @@ logger = logging.getLogger(__name__)
 
 _ALL_ROOMS = "全屋"
 _ALL_HOMES = "全部"
+_VOICE_TIMEOUT_MS = 30_000
 
 # 外部（APP/语音）改状态后卡片靠轮询跟随；批量读一次请求
 _POLL_INTERVAL_MS = 5_000
@@ -256,7 +257,7 @@ class MainWindow(QMainWindow):
         # 主题控制器：跟随系统模式下监听系统配色变化
         from mihomehub.ui import si_theme as _si_theme_mod
         from mihomehub.ui.theme_service import ThemeController
-        self._theme_ctrl = ThemeController()
+        self._theme_ctrl = ThemeController(self)
         self._si_theme_mod = _si_theme_mod
         self._theme_ctrl.theme_changed.connect(self._on_theme_changed)
         # 托盘图标跟系统配色（任务栏底色由系统决定），独立于应用主题
@@ -535,7 +536,8 @@ class MainWindow(QMainWindow):
         # 恢复用户上次选定的统一背景色（无则为跟随主题）
         try:
             from mihomehub.core import board_store as _bs_bg
-            self.apply_app_bg(_bs_bg.get_bg())
+            from mihomehub.ui.si_theme import compatible_background
+            self.apply_app_bg(compatible_background(self._theme_ctrl.mode(), _bs_bg.get_bg()))
         except Exception:
             logger.warning("应用自定义背景色失败", exc_info=True)
         self._network_monitor.changed.connect(self._on_network_changed)
@@ -1798,25 +1800,71 @@ class MainWindow(QMainWindow):
     def _on_voice_command(self, text: str, source=None, home=None) -> None:
         from mihomehub.core.voice_command import CommandError, execute_command, parse_command
 
-        ticket = self._voice_ticket = getattr(self, "_voice_ticket", 0) + 1
-
-        def notify(message):
-            if not shiboken6.isValid(self) or ticket != self._voice_ticket:
-                return
-            host = source if source is not None and shiboken6.isValid(source) else self
-            Toast.info(host, message, 4000)
-
-        if self._account_transition or self._access_state() != 'ready' or (self._load_active and self._load_full_page):
-            notify("当前无法控制设备，请检查登录和网络状态")
+        if not text.strip():
             return
-        room = None
-        if source is None:
-            home = None if self._current_home == _ALL_HOMES else self._current_home
-            room = None if self._current_room == _ALL_ROOMS else self._current_room
+        host = source if source is not None else self
+        if getattr(self, "_voice_busy", False):
+            VoiceFeedback.show_message(host, "上一条指令正在执行，请稍候…", busy=True)
+            self._voice_hosts.add(host)
+            return
+
+        self._voice_busy = True
+        for previous in getattr(self, "_voice_hosts", ()):
+            feedback = getattr(previous, "_voice_feedback", None)
+            if feedback is not None and shiboken6.isValid(feedback):
+                feedback.hide()
+                feedback.deleteLater()
+        self._voice_hosts = {host}
+        ticket = self._voice_ticket = getattr(self, "_voice_ticket", 0) + 1
+        started = time.monotonic()
+        VoiceFeedback.show_message(host, "正在理解指令…", busy=True)
+        watchdog = QTimer(self)
+        watchdog.setSingleShot(True)
+
+        def active():
+            return shiboken6.isValid(self) and self._voice_busy and ticket == self._voice_ticket
+
+        def finish(message):
+            if not active():
+                return
+            watchdog.stop()
+            watchdog.deleteLater()
+            self._voice_busy = False
+            hosts = self._voice_hosts
+
+            def display():
+                if ticket != self._voice_ticket:
+                    return
+                for target in hosts:
+                    if shiboken6.isValid(target):
+                        VoiceFeedback.show_message(target, message)
+
+            # 快速解析失败也留出一帧以上的反馈，避免执行提示一闪而过。
+            delay = max(0, 350 - int((time.monotonic() - started) * 1000))
+            QTimer.singleShot(delay, self, display)
+
+        def failed(error):
+            if isinstance(error, CommandError):
+                finish(str(error))
+            elif isinstance(error, TimeoutError):
+                finish("执行超时，请检查设备实际状态")
+            else:
+                finish("执行失败，请检查网络和设备状态后重试")
+
+        watchdog.timeout.connect(lambda: finish("执行超时，状态未确认，请检查设备后再试"))
+        watchdog.start(_VOICE_TIMEOUT_MS)
         try:
+            if (self._account_transition or self._access_state() != 'ready'
+                    or (self._load_active and self._load_full_page)):
+                finish("当前无法控制设备，请检查登录和网络状态")
+                return
+            room = None
+            if source is None:
+                home = None if self._current_home == _ALL_HOMES else self._current_home
+                room = None if self._current_room == _ALL_ROOMS else self._current_room
             command = parse_command(text, self._all_devices, home=home, room=room)
-        except CommandError as exc:
-            notify(str(exc))
+        except Exception as exc:
+            failed(exc)
             return
 
         service = self._service
@@ -1826,23 +1874,49 @@ class MainWindow(QMainWindow):
                     and self._access_state() == 'ready' and any(d is command.device for d in self._all_devices))
 
         def run():
-            if not current():
-                raise CommandError("设备列表或账号已变化，请重新输入")
+            if not active() or not current():
+                raise CommandError("指令已过期或账号、设备列表已变化，请重新输入")
             return execute_command(command, service)
 
         def done(result):
-            if shiboken6.isValid(self) and current():
+            if not active():
+                return
+            try:
+                if not current():
+                    finish("账号或设备列表已变化，请检查设备实际状态")
+                    return
                 message, state = result
+                finish(message)
                 if command.kind == 'power':
                     self._publish_power({command.device.did: state})
-                self._refresh_control_detail(command.device.did)
-                notify(message)
+                else:
+                    # 只重读目标设备，避免全屋刷新排队或使加载中的全量读数失效。
+                    from mihomehub.core.settings_store import get_metrics_selection
+                    did = command.device.did
+                    selections = get_metrics_selection()
 
-        notify(f"正在执行「{command.device.name}」的指令…")
-        self._jobs.submit(run, on_success=done, priority=PRIORITY_CONTROL,
-                          on_error=lambda e: notify(f"执行失败：{e}"))
+                    def publish(metrics):
+                        if shiboken6.isValid(self) and current() and ticket == self._voice_ticket:
+                            self._on_detail_metrics(did, metrics.get(did))
+
+                    self._jobs.submit(lambda: service.read_metrics([did], selections),
+                                      on_success=publish, priority=PRIORITY_CONTROL)
+                self._refresh_control_detail(command.device.did)
+            except Exception as exc:
+                logger.exception("处理助手执行结果失败")
+                failed(exc)
+
+        VoiceFeedback.show_message(host, f"正在执行「{command.device.name}」的指令…", busy=True)
+        try:
+            self._jobs.submit(run, on_success=done, priority=PRIORITY_CONTROL, on_error=failed)
+        except Exception as exc:
+            failed(exc)
 
     def _refresh_control_detail(self, did):
+        quick = getattr(self._tray, "_quick", None)
+        light = getattr(quick, "_light_control", None)
+        if light is not None and light.device.did == did:
+            light.refresh()
         dialog = getattr(self, "_generic_windows", {}).get(did)
         if dialog is not None and shiboken6.isValid(dialog) and dialog.isVisible():
             dialog.panel._reload_readings(force=True)

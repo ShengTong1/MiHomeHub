@@ -36,9 +36,8 @@ class LookSectionTest(unittest.TestCase):
         self.assertFalse(hasattr(self.dlg, "_diag_btn"))
         self.assertTrue(hasattr(self.dlg, "_update_toggle"))  # 自动检测新版本保留
 
-    def test_mode_row_removed_and_all_bg_enabled(self):
-        # 「明暗」行已删除：下拉仍存在但隐藏，且不再按模式禁用任何底色
-        self.assertFalse(self.dlg._theme_combo.isVisible())
+    def test_mode_selection_and_all_bg_enabled(self):
+        self.assertFalse(self.dlg._theme_combo.isHidden())
         self.dlg._update_bg_availability()
         self.assertTrue(all(b.isEnabled() for b in self.dlg._bg_buttons.values()))
 

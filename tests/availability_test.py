@@ -154,7 +154,7 @@ class AvailabilityTest(unittest.TestCase):
         from mihomehub.core.jobs import PRIORITY_CONTROL
         self.window._logged_out = self.window._load_active = self.window._reconnecting = False
         self.window._all_devices = [self.light]
-        with patch("mihomehub.ui.main_window.Toast.info") as notify:
+        with patch("mihomehub.ui.main_window.VoiceFeedback.show_message") as notify:
             self.window._on_voice_command("打开Light")
             task = self.window._jobs.submit.call_args
             self.assertEqual(task.kwargs["priority"], PRIORITY_CONTROL)
@@ -162,12 +162,101 @@ class AvailabilityTest(unittest.TestCase):
             self.window._on_voice_command("播放音乐")
             notify.reset_mock()
             task.kwargs["on_success"](("打开成功", True))
-            notify.assert_not_called()
+            QTest.qWait(420)
+            self.assertEqual(notify.call_args.args[1], "打开成功")
             self.assertTrue(self.window._known_power["light"])
             self.window._account_transition = True
             with self.assertRaisesRegex(ValueError, "账号"):
                 task.args[0]()
             self.window._service.set_power_state.assert_not_called()
+
+    def test_system_theme_wins_over_legacy_board_on_first_show(self):
+        from mihomehub.core import board_store, settings_store
+        from mihomehub.ui import si_theme, theme_service
+        old = si_theme.current_theme(), si_theme.window_bg_override()
+        self.addCleanup(theme_service.apply_theme, old[0])
+        self.addCleanup(si_theme.set_window_bg_override, old[1])
+        settings_store.set_theme_mode("system")
+        board_store.set_bg("#20242a")
+        with patch.object(theme_service, "_windows_app_theme", return_value="light"):
+            theme_service.apply_theme(settings_store.get_theme_mode())
+            win = MainWindow()
+            win.show()
+            self.app.processEvents()
+            self.assertEqual(win._theme_ctrl.mode(), "system")
+            self.assertEqual(si_theme.current_theme(), "light")
+            self.assertEqual(win.grab().toImage().pixelColor(500, 18).name(), "#e9eff6")
+            win._tray._quick.deleteLater()
+            win.hide()
+            win.deleteLater()
+
+    def test_voice_brightness_busy_then_result_and_metrics(self):
+        from PySide6.QtCore import Qt
+        from mihomehub.core.models import DeviceDetail, PropInfo
+        from mihomehub.ui.toast import Toast
+        w = self.window
+        w._logged_out = w._load_active = w._reconnecting = False
+        self.light.name = "桌面显示器挂灯"
+        w._all_devices = [self.light]
+        w._sync_access_ui()
+        w.show()
+        self.quick.set_devices(w._all_devices, {})
+        prop = PropInfo("brightness", "", "uint", True, True, (1, 100, 1))
+        w._service.device_detail.return_value = DeviceDetail("light", "", "", [prop], [])
+        w._service.read_props.return_value = {"brightness": 20}
+        w._service.read_metrics.return_value = {"light": "亮度 20%"}
+        w._board_host = Mock()
+        for host, edit in ((w, w._voice_fab._edit), (self.quick, self.quick._voice_edit)):
+            if host is w:
+                w._voice_fab.expand()
+            else:
+                self.quick.show_near_tray()
+            QTest.qWait(240)
+            w._jobs.reset_mock()
+            w._service.reset_mock()
+            edit.setText("   ")
+            QTest.keyClick(edit, Qt.Key_Return)
+            w._jobs.submit.assert_not_called()
+            edit.setText("将显示器挂灯亮度调整至20%")
+            QTest.keyClick(edit, Qt.Key_Return)
+            self.assertTrue(host._voice_feedback.isVisible())
+            self.assertIn("正在执行", host._voice_feedback._label.text())
+            w._on_voice_command("将显示器挂灯亮度调整至20%", host)
+            w._jobs.submit.assert_called_once()
+            task = w._jobs.submit.call_args
+            task.kwargs["on_success"](task.args[0]())
+            w._service.write_prop.assert_called_once_with("light", "brightness", 20)
+            refresh = w._jobs.submit.call_args
+            refresh.kwargs["on_success"](refresh.args[0]())
+            QTest.qWait(420)
+            Toast.info(host, "刷新完成")
+            self.assertTrue(host._voice_feedback.isVisible())
+            self.assertIn("亮度 20%", host._voice_feedback._label.text())
+            self.assertEqual(self.quick._metrics["light"], "亮度 20%")
+            w._board_host.set_metrics.assert_called()
+        w._board_host = None
+
+    def test_voice_timeout_failure_and_stale_result(self):
+        w = self.window
+        w._logged_out = w._load_active = w._reconnecting = False
+        w._all_devices = [self.light]
+        with patch("mihomehub.ui.main_window._VOICE_TIMEOUT_MS", 10):
+            w._on_voice_command("打开Light")
+        old = w._jobs.submit.call_args
+        QTest.qWait(430)
+        self.assertIn("超时", w._voice_feedback._label.text())
+        with self.assertRaisesRegex(ValueError, "过期"):
+            old.args[0]()
+        w._on_voice_command("关闭Light")
+        w._jobs.submit.call_args.kwargs["on_error"](RuntimeError("private"))
+        old.kwargs["on_success"](("旧消息", True))
+        QTest.qWait(420)
+        self.assertIn("执行失败", w._voice_feedback._label.text())
+        self.assertNotIn("private", w._voice_feedback._label.text())
+        w._on_voice_command("播放音乐")
+        QTest.qWait(420)
+        self.assertIn("暂不支持", w._voice_feedback._label.text())
+        w._service.set_power_state.assert_not_called()
 
     def test_account_switch_discards_queued_command(self):
         self.window._logged_out = self.window._load_active = self.window._reconnecting = False

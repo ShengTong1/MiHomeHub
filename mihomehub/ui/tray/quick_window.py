@@ -516,9 +516,8 @@ class TrayQuickWindow(QDialog):
         text = self._voice_edit.text().strip()
         if not text:
             return
-        if self._access_state == 'ready':
-            self._voice_edit.clear()
-            self.voice_submitted.emit(text, self._filter_home)
+        self._voice_edit.clear()
+        self.voice_submitted.emit(text, self._filter_home)
 
     def keyPressEvent(self, event):
         # QLineEdit 发出 returnPressed 后会继续冒泡。禁止 QDialog 再点击默认设备按钮。
@@ -616,6 +615,11 @@ class TrayQuickWindow(QDialog):
     def _hide_after_pointer_leave(self) -> None:
         from PySide6.QtGui import QCursor
         from PySide6.QtWidgets import QApplication
+        import shiboken6
+        feedback = getattr(self, "_voice_feedback", None)
+        if feedback is not None and shiboken6.isValid(feedback) and feedback.isVisible():
+            self._leave_timer.start(1000)
+            return
         if self._light_control is not None:
             return  # Adjusting a light stays open until Return or outside activation.
         if not self.isVisible() or self._dragging or self.frameGeometry().contains(QCursor.pos()):
