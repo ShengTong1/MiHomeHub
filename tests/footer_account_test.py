@@ -64,7 +64,7 @@ class FooterAccountTest(unittest.TestCase):
                 account_store.deactivate()
                 account_store.activate('account-a')
                 self.assertEqual(json.loads((root/'tray.json').read_text()), tray_a)
-                self.assertNotIn("default_speaker_did", settings_store._read_raw())
+                self.assertEqual(settings_store.get_default_speaker_did(), "speaker-a")
                 self.assertEqual(settings_store.get_theme_color(), 'blue')
 
     def test_logout_only_removes_test_auth_and_clears_session_caches(self):
@@ -121,7 +121,9 @@ class FooterAccountTest(unittest.TestCase):
                 self.check_finished.emit(info, None)
         parent = QWidget()
         parent._on_update_available = Mock()
-        with patch('mihomehub.ui.update_flow.UpdateChecker', Checker), patch('mihomehub.ui.update_flow.prompt_new_version') as prompt:
+        with patch.object(settings_store, 'get_check_update_enabled', return_value=True), \
+                patch('mihomehub.ui.update_flow.UpdateChecker', Checker), \
+                patch('mihomehub.ui.update_flow.prompt_new_version') as prompt:
             check_update(parent, manual=False)
             parent._on_update_available.assert_called_once_with(info)
             prompt.assert_not_called()

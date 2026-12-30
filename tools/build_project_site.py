@@ -26,7 +26,7 @@ CONTENT = {
   'features':[
    ('设备卡片直接控制','按家庭和房间查看设备。支持的灯、分路开关和插座可以直接开关，多路面板展示各路状态。'),
    ('摄像头远程查看','兼容米家摄像头可打开独立预览窗口，支持画质切换、静音、全屏和拖动云台；无需处于同一局域网。实验性功能。'),
-   ('托盘里的本地助手','在主窗口或托盘输入“打开客厅灯”，本机解析后通过米家账号控制设备。'),
+   ('托盘语音控制','主窗口或托盘输入的文字默认发给小爱音箱，也可切换为本地解析。'),
    ('灯光小控制窗','按设备能力显示亮度、色温、颜色控件。普通灯直接开关，复杂设置仍在米家 APP 中完成。'),
    ('已有场景，一键执行','读取账号中通过米家 APP 创建的手动场景，在电脑上执行。这里不创建、编辑或删除自动化。'),
    ('只留下有用的快捷卡片','温湿度等已支持读数可直接展示。托盘清单按可用控制与读数筛选，支持排序、单列或双列和浮窗位置记忆。'),
@@ -47,7 +47,7 @@ CONTENT = {
   'faq':[
    ('Windows 怎么控制米家设备？需要安卓模拟器吗？','MiHomeHub 是 Windows 桌面程序，无需安卓模拟器。下载免安装包并用米家 APP 扫码登录后，可查看设备并操作已适配的功能。'),
    ('电脑怎么看小米摄像头？能在外网查看吗？','对兼容型号，点击摄像头卡片或播放按钮打开实时预览。支持通过远程中继查看，不要求电脑与摄像头处于同一局域网；摄像头需在线，网络须允许传输。并非所有型号都已验证。'),
-   ('输入指令需要小爱音箱吗？','无需音箱。助手只在本机解析中文文字，执行设备操作仍需联网并登录米家。'),
+   ('输入指令需要小爱音箱吗？','默认需要在线小爱音箱。在设置的应用功能中关闭音箱执行后，可使用本地解析，仍需联网并登录米家。'),
    ('这是小米官方的米家电脑版吗？','不是。MiHomeHub 是免费开源的第三方项目，与小米、米家官方没有隶属关系。它聚焦桌面快捷查看和控制，不能替代官方 APP 的全部功能。'),
    ('所有米家设备都能用吗？','不能保证。可用控制取决于设备型号、MIoT 规格、固件和账号权限。没有已适配快捷控制或读数的设备，不会出现在托盘添加清单中。'),
    ('更新怎么安装？设置会丢吗？','先从托盘菜单退出，再完整解压新版 ZIP 覆盖旧程序目录。个人配置与登录信息存放在 Windows 用户目录中；不要仅替换 EXE。'),
@@ -69,7 +69,7 @@ CONTENT = {
   'features':[
    ('Device-specific cards','Browse devices by home and room. Toggle supported lights, switch channels and outlets; view channel states on parent panels.'),
    ('Remote camera previews','Compatible cameras have a separate preview window with quality selection, mute, fullscreen and drag-to-pan/tilt. Remote relay access does not require the same LAN. Experimental.'),
-   ('Text commands in your tray','Type a Chinese command in the main window or tray. The app parses it locally and operates the matching device.'),
+   ('Text commands in your tray','Type a Chinese command in the main window or tray. Choose XiaoAI or local parsing in Settings.'),
    ('Compact light controls','Brightness, color temperature and RGB controls appear only where supported. Use the Mi Home mobile app for advanced configuration.'),
    ('Run existing scenes','Execute manual scenes already created in the Mi Home app. MiHomeHub does not create, edit or delete automations.'),
    ('Useful quick-access cards','View supported temperature and humidity readings. Choose and reorder tray cards, select one or two columns and remember the popup position.'),
@@ -90,7 +90,7 @@ CONTENT = {
   'faq':[
    ('Can I control Xiaomi Mi Home devices on Windows without an emulator?','Yes. MiHomeHub is a Windows desktop application. Download the portable ZIP, sign in with the Mi Home app and use the controls supported for your devices.'),
    ('Can I view a Xiaomi camera remotely from my PC?','Compatible models can open a live preview through a remote relay, without sharing the same LAN. The camera must be online and your network must allow the connection. Not all camera models have been verified.'),
-   ('Do text commands require a XiaoAI speaker?','No. The app parses commands locally without contacting a speaker. Device control requires a network connection and a signed-in Mi Home account.'),
+   ('Do text commands require a XiaoAI speaker?','By default, text goes to an online XiaoAI speaker. Turn off speaker execution in Settings for local parsing. Device control requires a network connection and a signed-in Mi Home account.'),
    ('Is this an official Xiaomi Mi Home PC app?','No. MiHomeHub is a free, open-source third-party project with no affiliation to Xiaomi or Mi Home. It focuses on everyday desktop controls, not full mobile-app feature parity.'),
    ('Does every Mi Home device work?','No. Controls depend on the model, MIoT specification, firmware and account permissions. Devices without implemented quick controls or readouts are omitted from the tray selection list.'),
    ('How do I upgrade?','Exit the app from its tray menu, then extract the complete new ZIP over the old application directory. Settings and login data are stored in your Windows user profile. Do not replace only the EXE.'),

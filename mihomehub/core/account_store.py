@@ -3,7 +3,7 @@
 import hashlib
 import json
 import os
-from . import _json_store
+from . import _json_store, settings_store
 
 _FILES = ('tray.json', 'workbench.json', 'schedules.json')
 
@@ -23,6 +23,7 @@ def _state():
 
 def _snapshot():
     result = {name: _json_store.read_json(_json_store.data_file(name), {}) for name in _FILES}
+    result["speaker"] = settings_store.get_default_speaker_did()
     return result
 
 
@@ -32,6 +33,7 @@ def _restore(profile):
         if name == 'schedules.json' and not value:
             value = {'version': 2, 'rules': []}
         _write(name, value)
+    settings_store.set_default_speaker_did(profile.get("speaker", ""))
     _json_store.data_file('devices_cache.json').unlink(missing_ok=True)
 
 

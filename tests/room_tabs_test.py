@@ -57,7 +57,7 @@ class RoomTabsTest(unittest.TestCase):
                    SimpleNamespace(home_name='家一', room_name='办公室', online=False),
                    SimpleNamespace(home_name='家一', room_name='客厅', online=True),
                    SimpleNamespace(home_name='家二', room_name='办公室', online=True)]
-        window = SimpleNamespace(_displayed_devices=lambda: devices, _current_home='家一',
+        window = SimpleNamespace(_all_devices=devices, _current_home='家一',
                                  _tab_buttons=dict.fromkeys(['全屋', '办公室', '客厅']),
                                  _current_room='全屋', _select_room=Mock())
         with patch('mihomehub.ui.main_window.build_room_menu') as build:

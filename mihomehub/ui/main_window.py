@@ -62,7 +62,6 @@ from mihomehub.ui.board_manager import BoardManagerDialog
 from mihomehub.ui.board_list_dialog import BoardListDialog
 from mihomehub.ui.board_host import BoardHost
 from mihomehub.core.boards_store import BoardStoreView
-from mihomehub.ui.board_settings_page import BoardSettingsPage
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +125,7 @@ _APPEARANCE_BINDINGS: tuple[tuple[str, object], ...] = (
     ("radius_preview", lambda w, r: w.set_radius(r, persist=False)),
     ("accent_preview", lambda w, a: w.set_accent(a, persist=False)),
     ("fields_preview", lambda w, d: w.set_field_visibility(
-        room=d.get("room"), metric=d.get("metric"), status=d.get("status"))),
+        room=d.get("room"), metric=d.get("metric"), status=d.get("status"), persist=False)),
     ("snap_preview", lambda w, v: w.set_snap(v, persist=False)),
     ("bgimage_preview", lambda w, v: w.set_bg_image(v, persist=False)),
 )
@@ -203,8 +202,7 @@ class MainWindow(QMainWindow):
         self._network_online = self._network_monitor.online
         self._reconnecting = False
         self._connection_failed = False
-        # 启动自动检查更新每次进程只做一次，避免 start 被重复触发
-        self._update_check_done = False
+
         # 轮询防重入：上一轮批量读取未返回时跳过本轮定时触发
         self._poll_in_flight = False
         # 网格重排防抖：拖动窗口会触发密集 resizeEvent，全部重建
@@ -213,10 +211,7 @@ class MainWindow(QMainWindow):
         # 托盘常驻内存优化：窗口隐藏期间不构建卡片网格（数十个
         # 卡片控件 + 样式约占 20-30MB），标记脏位、首次显示时构建
         self._grid_dirty = False
-        # 隐藏无可控制功能的设备（设置开关，默认关）
-        from mihomehub.core.settings_store import get_hide_no_func_devices
-        self._hide_no_func = get_hide_no_func_devices()
-        self._tab_device_ids: set[str] = set()
+
         # 产品页名称回退的异步查询防重入
         self._localize_busy = False
         # DPI 变化时恢复期望逻辑尺寸：Qt 在缩放变化后保持物理尺寸
@@ -282,8 +277,7 @@ class MainWindow(QMainWindow):
 
         构造失败不得影响主流程（卡片是增强功能，缺失只少个面板）。
         """
-        self._board_dialogs: dict[int, BoardManagerDialog] = {}
-        self._board_page: BoardSettingsPage | None = None
+        self._board_dialogs: dict[tuple[str, int], BoardManagerDialog] = {}
         self._status_panel = None
         self._board_host = None
         try:
@@ -366,8 +360,6 @@ class MainWindow(QMainWindow):
         self._more_menu.addAction("定时任务").triggered.connect(self._schedules.show_dialog)
         act_diag = self._more_menu.addAction("设备诊断报告")
         act_diag.triggered.connect(self.show_device_diagnostics)
-        act_update = self._more_menu.addAction("检查更新")
-        act_update.triggered.connect(self._check_update_manual)
         act_about = self._more_menu.addAction("关于 MiHomeHub")
         act_about.triggered.connect(self.show_about)
         self._more_menu.addSeparator()
@@ -503,7 +495,6 @@ class MainWindow(QMainWindow):
         self._loading_page = LoadingPage()
         self._content_stack.addWidget(self._loading_page)
         # 卡片设置改为独立对话框（右上角卡片按钮唯一入口），不再内嵌页面
-        self._board_page = None
         root.addWidget(self._content_stack, stretch=1)
         # 设备页从“加载页”切回来时，滚动区此时才真正显示、viewport 才有
         # 真实宽度；不重新结算列数就会沿用加载期的窄视口（1160 宽窗口
@@ -511,7 +502,6 @@ class MainWindow(QMainWindow):
         # 的观感来源。
         self._content_stack.currentChanged.connect(self._on_page_changed)
         self._footer = FooterBar(BOTTOM_RESERVED_HEIGHT)
-        self._footer.check_requested.connect(self._check_footer_update)
         self._footer.update_requested.connect(self._open_footer_update)
         self._footer.account_requested.connect(self._change_account)
         root.addWidget(self._footer)
@@ -967,10 +957,6 @@ class MainWindow(QMainWindow):
     def _clear_status_hint(self) -> None:
         self._footer.set_status('')
 
-    def _check_footer_update(self):
-        from mihomehub.ui.update_flow import check_update
-        check_update(self, manual=True)
-
     def _on_update_available(self, info):
         self._footer.set_release(info)
 
@@ -996,34 +982,6 @@ class MainWindow(QMainWindow):
                 self._after_login_check(False),
             ),
         )
-        self._maybe_check_update()
-
-    def _maybe_check_update(self) -> None:
-        """按设置在启动时后台检查一次 GitHub 新版本。
-
-        延迟数秒发起：错开设备列表加载与可能的扫码弹窗，避免多个
-        对话框同时抢占；静默启动（托盘常驻）也要查，发现新版时
-        对话框独立居中显示。
-        """
-        if self._update_check_done:
-            return
-        self._update_check_done = True
-        from mihomehub.core.settings_store import get_check_update_enabled
-        from mihomehub.core.update_checker import LATEST_API
-        if not get_check_update_enabled() or not LATEST_API:
-            return
-        from PySide6.QtCore import QTimer
-
-        def _run() -> None:
-            from mihomehub.ui.update_flow import check_update
-            if get_check_update_enabled() and self._network_online:
-                check_update(self, manual=False)
-
-        QTimer.singleShot(3000, self, _run)
-
-    def _check_update_manual(self) -> None:
-        from mihomehub.ui.update_flow import check_update
-        check_update(self, manual=True)
 
     def _after_login_check(self, logged_in: bool) -> None:
         if logged_in:
@@ -1236,8 +1194,6 @@ class MainWindow(QMainWindow):
                 self._known_power[device.did] = None
         self._all_devices = devices
         self._presence_received = time.monotonic()
-        if getattr(self, "_board_page", None) is not None:
-            self._board_page.update_devices(devices)
         self._apply_custom_names()
         homes = sorted(
             {d.home_name for d in devices},
@@ -1452,7 +1408,7 @@ class MainWindow(QMainWindow):
 
     def _update_tray_devices(self) -> None:
         if self._tray is not None:
-            self._tray.set_devices(self._displayed_devices(), self._known_power)
+            self._tray.set_devices(self._all_devices, self._known_power)
 
     def _show_more_menu(self) -> None:
         """在更多按钮左下方弹出菜单，右边缘与按钮右边缘对齐。"""
@@ -1463,38 +1419,6 @@ class MainWindow(QMainWindow):
         self._more_menu.exec(QPoint(pos.x() - menu_w, pos.y() + 8))
 
     # ---------- 桌面卡片 ----------
-
-    def _wire_board_page(self) -> None:
-        page = self._board_page
-        if page is None:
-            return
-        page.back_requested.connect(lambda: self._content_stack.setCurrentIndex(0))
-        page.content_changed.connect(self._on_board_content_changed)
-        page.enable_changed.connect(self._on_board_enable_changed)
-        page.opacity_changed.connect(self._on_board_opacity_preview)
-        page.background_changed.connect(self._on_board_background_preview)
-        page.topmost_changed.connect(self._on_board_topmost_preview)
-        page.locked_changed.connect(self._on_board_lock_preview)
-        page.card_size_changed.connect(self._on_board_card_size_preview)
-        page.radius_changed.connect(self._on_board_radius_preview)
-        page.accent_changed.connect(self._on_board_accent_preview)
-        page.snap_changed.connect(self._on_board_snap_preview)
-        page.bgimage_changed.connect(self._on_board_bgimage_preview)
-
-    def _on_board_content_changed(self) -> None:
-        self._update_board_devices()
-        if getattr(self, "_board", None) is not None:
-            self._board.set_devices(self._all_devices, self._known_power)
-        self._refresh_board_menu_items()
-
-    def _on_board_enable_changed(self, enabled: bool) -> None:
-        if getattr(self, "_board", None) is None:
-            return
-        if enabled:
-            self.show_board(force=True, raise_to_front=False)
-        else:
-            self.hide_board()
-        self._refresh_board_menu_items()
 
     def _update_board_devices(self) -> None:
         """设备列表 / 开关状态变化后同步桌面卡片。
@@ -1742,12 +1666,10 @@ class MainWindow(QMainWindow):
         self._settings_dialog = dlg
         if initial_tab is not None:
             dlg.show_tab(initial_tab)
-        # 诊断/检查更新统一收进设置页：点击后先关设置，再在主窗口上执行，
+        # 诊断统一收进设置页：点击后先关设置，再在主窗口上执行，
         # 避免两个模态层叠导致焦点与遮罩互相抢。
         dlg.diagnostics_requested.connect(
             lambda: (dlg.accept(), QTimer.singleShot(0, self.show_device_diagnostics)))
-        dlg.update_check_requested.connect(
-            lambda: (dlg.accept(), QTimer.singleShot(0, self._check_footer_update)))
         dlg.about_requested.connect(
             lambda: (dlg.accept(), QTimer.singleShot(0, self.show_about)))
         dlg.exec()
@@ -1771,26 +1693,43 @@ class MainWindow(QMainWindow):
         if density_changed:
             self._rebuild_grid()
             self._update_count_label()
-        # 设置可能变了，同步托盘图标显隐
-        from mihomehub.core.settings_store import get_minimize_to_tray
+
+    def apply_app_features(self):
+        from mihomehub.core import settings_store
         if self._tray is not None:
-            self._tray.set_tray_visible(get_minimize_to_tray())
-        # “隐藏无可控制功能的设备”开关可能变化：重载并刷新展示
-        from mihomehub.core.settings_store import get_hide_no_func_devices
-        new_hide = get_hide_no_func_devices()
-        if new_hide != self._hide_no_func:
-            self._hide_no_func = new_hide
-            self._rebuild_tabs()
-            self._rebuild_grid()
-            self._update_count_label()
-            self._update_tray_devices()
-        # 同步本地助手悬浮按钮显隐
+            enabled = settings_store.get_minimize_to_tray()
+            if not enabled and not self.isVisible():
+                self.showNormal()
+            self._tray.set_tray_visible(enabled)
         self._update_voice_fab()
+        self._update_tray_devices()
+
+    def _voice_speaker(self):
+        from mihomehub.core import settings_store
+        from mihomehub.core.models import online_speakers
+        speakers = online_speakers(self._all_devices)
+        preferred = settings_store.get_default_speaker_did()
+        if preferred:
+            for speaker in speakers:
+                if speaker.did == preferred:
+                    return speaker
+            if speakers:
+                try:
+                    settings_store.set_default_speaker_did("")
+                except OSError:
+                    logger.warning("无法清除失效的首选音箱")
+        return speakers[0] if speakers else None
 
     def _update_voice_fab(self) -> None:
-        from mihomehub.core.settings_store import get_voice_fab_enabled
+        from mihomehub.core.settings_store import get_voice_fab_enabled, get_speaker_enabled
         show = (self._access_state() == 'ready' and get_voice_fab_enabled()
                 and not (self._load_active and self._load_full_page))
+        speaker_mode = get_speaker_enabled()
+        speaker = self._voice_speaker() if speaker_mode and self._access_state() == 'ready' else None
+        self._voice_fab.set_mode(speaker_mode)
+        show = show and (not speaker_mode or speaker is not None)
+        if getattr(self, "_settings_dialog", None) is not None:
+            self._settings_dialog.refresh_speakers(self._all_devices)
         self._voice_fab.setVisible(show)
         if not show:
             self._voice_fab.collapse()
@@ -1860,7 +1799,15 @@ class MainWindow(QMainWindow):
             if source is None:
                 home = None if self._current_home == _ALL_HOMES else self._current_home
                 room = None if self._current_room == _ALL_ROOMS else self._current_room
-            command = parse_command(text, self._all_devices, home=home, room=room)
+            from mihomehub.core import settings_store
+            from mihomehub.core.voice_command import Command
+            if settings_store.get_speaker_enabled():
+                speaker = self._voice_speaker()
+                if speaker is None:
+                    raise CommandError("没有在线小爱音箱，可在应用功能中切换到本地模式")
+                command = Command(speaker, "speaker", text)
+            else:
+                command = parse_command(text, self._all_devices, home=home, room=room)
         except Exception as exc:
             failed(exc)
             return
@@ -1874,6 +1821,13 @@ class MainWindow(QMainWindow):
         def run():
             if not active() or not current():
                 raise CommandError("指令已过期或账号、设备列表已变化，请重新输入")
+            if settings_store.get_speaker_enabled() != (command.kind == "speaker"):
+                raise CommandError("语音控制模式已变更，请重新输入")
+            if command.kind == "speaker":
+                if not command.device.online or self._voice_speaker() is not command.device:
+                    raise CommandError("音箱已变更，请重新输入")
+                service.run_action(command.device.did, "execute-text-directive", _in=[text, 0])
+                return f"指令已发送至「{command.device.name}」", None
             return execute_command(command, service)
 
         def done(result):
@@ -1885,6 +1839,8 @@ class MainWindow(QMainWindow):
                     return
                 message, state = result
                 finish(message)
+                if command.kind == 'speaker':
+                    return
                 if command.kind == 'power':
                     self._publish_power({command.device.did: state})
                 else:
@@ -1901,7 +1857,7 @@ class MainWindow(QMainWindow):
                                       on_success=publish, priority=PRIORITY_CONTROL)
                 self._refresh_control_detail(command.device.did)
             except Exception as exc:
-                logger.exception("处理助手执行结果失败")
+                logger.exception("处理语音控制结果失败")
                 failed(exc)
 
         VoiceFeedback.show_message(host, f"正在执行「{command.device.name}」的指令…", busy=True)
@@ -2070,7 +2026,6 @@ class MainWindow(QMainWindow):
         states = {did: state if did in online else None for did, state in states.items()}
         for did, state in states.items():
             self._apply_power_state(did, state)
-        self._refresh_spec_filter()
         self._maybe_localize_names()
         # 只刷新托盘行的按钮状态：设备清单没变就不整表重建，
         # 否则快捷窗开着时每 5 秒滚回顶部、悬停行被替换
@@ -2159,7 +2114,6 @@ class MainWindow(QMainWindow):
             dialog = getattr(self, "_generic_windows", {}).get(did)
             if dialog is not None:
                 dialog.panel.set_metrics_banner(text)
-        self._refresh_spec_filter()
         self._maybe_localize_names()
         self._push_tray_metrics()
         self._load_task_done('metrics', generation=load_ticket)
@@ -2253,31 +2207,7 @@ class MainWindow(QMainWindow):
             d for d in self._all_devices
             if (self._current_home == _ALL_HOMES or d.home_name == self._current_home)
             and (self._current_room == _ALL_ROOMS or d.room_name == self._current_room)
-            and (not self._hide_no_func or self._device_has_functions(d))
         ]
-
-    def _device_has_functions(self, device: DeviceInfo) -> bool:
-        """None（spec 未拉取）视为有——等首轮轮询证实后再隐藏。"""
-        if is_speaker(device):
-            return False
-        state = self._service.spec_has_published_functions(device.spec_type)
-        return state is not False
-
-    def _refresh_spec_filter(self) -> None:
-        # 首次构建时规格可能还没返回。仅成员变化时重排，避免轮询打断操作。
-        if not self._hide_no_func:
-            return
-        if {d.did for d in self._displayed_devices()} != self._tab_device_ids:
-            self._rebuild_tabs()
-            self._rebuild_grid()
-            self._update_count_label()
-            self._update_tray_devices()
-
-    def _displayed_devices(self) -> list[DeviceInfo]:
-        """主页/托盘共享的功能过滤结果，尚未按家庭和房间筛选。"""
-        if not self._hide_no_func:
-            return self._all_devices
-        return [d for d in self._all_devices if self._device_has_functions(d)]
 
     def _style_popup_menu(self, menu: QMenu) -> None:
         from mihomehub.ui.popup_menu import style_popup_menu
@@ -2365,8 +2295,7 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
         self._tab_buttons.clear()
 
-        displayed = self._displayed_devices()
-        self._tab_device_ids = {d.did for d in displayed}
+        displayed = self._all_devices
         rooms = [_ALL_ROOMS] + sorted({
             d.room_name for d in displayed
             if (self._current_home == _ALL_HOMES or d.home_name == self._current_home)
@@ -2402,7 +2331,7 @@ class MainWindow(QMainWindow):
                 self._room_strip.ensureWidgetVisible(btn, 16, 0)
 
     def _build_room_menu(self):
-        devices = [d for d in self._displayed_devices()
+        devices = [d for d in self._all_devices
                    if self._current_home == _ALL_HOMES or d.home_name == self._current_home]
         entries = []
         for room in self._tab_buttons:
@@ -2951,7 +2880,7 @@ class MainWindow(QMainWindow):
         if device is None:
             return
         if is_speaker(device):
-            Toast.info(self, "实体音箱仅展示列表信息，不提供控制")
+            Toast.info(self, "请在应用功能中选择小爱音箱，通过语音控制发送文字指令")
             return
         if not device.online:
             # 列表里的 online 只是快照：设备可能刚上电。打开前先按云端

@@ -90,7 +90,6 @@ class SettingsDialog(OverlayDialog):
     """设置对话框：暗色遮罩 + 居中圆角面板，可拖拽。"""
 
     diagnostics_requested = Signal()
-    update_check_requested = Signal()
     about_requested = Signal()
 
     def __init__(self, parent=None, devices=None):
@@ -99,6 +98,7 @@ class SettingsDialog(OverlayDialog):
         # 尺寸由 showEvent 按主窗口显隐决定：可见时覆盖主窗口，隐藏时铺满屏幕
         self._header_drag_pos = None
         self._current_tab = _TAB_APPEARANCE
+        self._devices = devices or []
 
         # ---- 圆角面板：居中显示 ----
         # 直接用基类的 overlayPanel 对象名与配套样式；改名会让
@@ -162,6 +162,8 @@ class SettingsDialog(OverlayDialog):
         btn_row.addStretch(1)
         # 取消：不落盘并把即时预览（主题/主题色/底色）回滚到打开前的值，
         # 与保存按钮成套出现（之前只有保存，误点后无法撤回）。
+        self._feature_hint = QLabel("应用功能即时生效并自动保存")
+        btn_row.insertWidget(0, self._feature_hint)
         self._cancel_btn = QPushButton("取消")
         self._cancel_btn.setAutoDefault(False)
         self._cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -176,13 +178,12 @@ class SettingsDialog(OverlayDialog):
 
         # 全部内联样式集中一处：构造与主题切换（retheme）共用
         self._apply_styles()
-        self._on_tray_toggled(self._tray_toggle.isChecked())
         self._apply_autostart_state(self._autostart_supported)
         self._sync_tab_style()
         self._show_tab(_TAB_APPEARANCE, animated=False)
 
     def show_tab(self, index: int) -> None:
-        """外部入口：直接切到指定分类页（0 主题 / 1 功能 / 2 卡片 / 3 托盘）。"""
+        """外部入口：直接切到指定分类页（0 主题 / 1 功能）。"""
         if 0 <= index < len(_TAB_TITLES):
             self._switch_tab(index)
 
@@ -192,7 +193,7 @@ class SettingsDialog(OverlayDialog):
         """设置项卡片外壳：返回 (卡片, 标题, 描述, 行布局)，控件由调用方塞入行。"""
         item = QFrame()
         row = QHBoxLayout(item)
-        row.setContentsMargins(14, 12, 14, 12)
+        row.setContentsMargins(14, 8, 14, 8)
         row.setSpacing(12)
         texts = QVBoxLayout()
         texts.setContentsMargins(0, 0, 0, 0)
@@ -232,7 +233,7 @@ class SettingsDialog(OverlayDialog):
         return scroll
 
     def _build_appearance_page(self) -> QScrollArea:
-        """主题界面：主题配色、界面缩放比例、本地助手悬浮按钮。
+        """主题界面：主题配色、界面缩放比例、卡片密度。
 
         每块设置由独立的 _build_*_section 负责建行并把行控件记到 self 上，
         这里只按顺序装配。新增设置项时只加一个 section，不再往一个
@@ -241,23 +242,24 @@ class SettingsDialog(OverlayDialog):
         self._build_look_section()
         self._build_density_section()
         self._build_scale_section()
-        self._build_fab_section()
-        return self._build_scroll([
+        page = self._build_scroll([
             self._look_item, self._color_item, self._density_item,
-            self._scale_item, self._fab_item,
+            self._scale_item,
         ])
+        page.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        return page
 
     def _build_look_section(self) -> None:
         """底色统一作用于主窗口与桌面卡片，主题色可独立选择。"""
         self._look_item, self._look_label, self._look_desc, look_row = self._make_item(
             "外观颜色",
-            "浅底配浅色、深底配深色，也可填入自定义 HEX 底色")
+            "选择预设底色或自定义颜色")
         self._theme_item = self._bg_item = self._look_item
         self._theme_label = self._bg_label = self._look_label
         self._theme_desc = self._bg_desc = self._look_desc
 
         self._color_item, self._color_label, self._color_desc, color_row = self._make_item(
-            "主题色", "为按钮、选中项和浮窗搭配统一色系，支持深浅模式")
+            "主题色", "用于按钮、选中项和浮窗")
         # 行间距与「外观颜色」行统一为 8px：两行右端都以色块锚定在同一
         # 右缘，间距一致后倒数第二个元素（末位色块/「自定义」标签）才能
         # 纵向对齐；12px 时蓝色与暖沙错开 8px、两个「自定义」错开 4px。
@@ -391,7 +393,7 @@ class SettingsDialog(OverlayDialog):
         self._density_item, self._density_label, self._density_desc, density_row = \
             self._make_item(
                 "主界面分布",
-                "调整主界面设备卡片的间距与大小，切换后立即生效")
+                "调整设备卡片的间距和大小")
         self._density_changed = False
         self._original_density = settings_store.get_device_card_density()
         self._pending_density = self._original_density
@@ -421,9 +423,7 @@ class SettingsDialog(OverlayDialog):
         """界面缩放比例（高 DPI 屏幕微调；更改后重启生效）。"""
         self._scale_item, self._scale_label, self._scale_desc, scale_row = self._make_item(
             "界面缩放比例",
-            "100% 跟随 Windows 系统缩放，不额外放大。可调整界面整体元素大小，适用于高 DPI 屏幕使用"
-            "较高系统缩放时觉得界面偏大的情况；可从下拉选档位或直接键入任意"
-            "百分比，更改后需重启应用生效")
+            "100% 跟随 Windows 缩放。可输入百分比，重启应用后生效")
         self._original_ui_scale = settings_store.get_ui_scale()
         self._pending_ui_scale = self._original_ui_scale
         # 可编辑下拉：预设档位 + 直接键入任意百分比（无级调整，50-200）
@@ -442,16 +442,6 @@ class SettingsDialog(OverlayDialog):
         self._scale_combo.lineEdit().editingFinished.connect(self._on_scale_edited)
         self._scale_combo.activated.connect(self._on_scale_selected)
         scale_row.addWidget(self._scale_combo)
-
-    def _build_fab_section(self) -> None:
-        """本地助手悬浮按钮。"""
-        self._fab_item, self._fab_label, self._fab_desc, fab_row = self._make_item(
-            "本地助手悬浮按钮",
-            "在主界面右下角输入文字控制设备，指令在本机解析，无需音箱")
-        self._voice_fab_toggle = themed_switch()
-        self._voice_fab_toggle.setChecked(settings_store.get_voice_fab_enabled())
-        _sync_switch(self._voice_fab_toggle)
-        fab_row.addWidget(self._voice_fab_toggle)
 
     def _on_density_selected(self, key: str) -> None:
         # 实时预览：与主题色一致，点击档位立即生效；取消时由 done()
@@ -486,68 +476,93 @@ class SettingsDialog(OverlayDialog):
             chip.setChecked(key == current)
 
     def _build_features_page(self) -> QScrollArea:
-        """应用功能：开机自启动、系统托盘、托盘方式启动、隐藏无功能设备、自动检测新版本。"""
-        # ── 开机自启动（写注册表 HKCU Run，默认关闭） ──
-        self._autostart_item, self._autostart_label, self._autostart_desc, autostart_row = \
-            self._make_item("开机自启动", "")
-        self._autostart_toggle = themed_switch()
-        # 自启动仅构建版支持：开发模式置灰并提示，保存时不改注册表
+        def feature(title, desc, checked, setter):
+            item, label, hint, row = self._make_item(title, desc)
+            toggle = themed_switch()
+            toggle.setChecked(checked)
+            _sync_switch(toggle)
+            row.addWidget(toggle)
+            toggle.toggled.connect(lambda value: self._save_feature(toggle, setter, value))
+            return item, label, hint, toggle
+
         self._autostart_supported = settings_store.autostart_supported()
-        if self._autostart_supported:
-            self._autostart_desc.setText(
-                "开启后，Windows 登录时自动启动米家（可与「以系统托盘方式启动」搭配静默运行）")
-            self._autostart_toggle.setChecked(settings_store.get_autostart())
-        else:
-            self._autostart_desc.setText(
-                "仅 Windows 打包版支持，当前运行方式不会更改开机自启动设置")
-        self._original_autostart = self._autostart_toggle.isChecked()
-        _sync_switch(self._autostart_toggle)
+        self._autostart_item, self._autostart_label, self._autostart_desc, self._autostart_toggle = feature(
+            "开机自启动", "登录 Windows 后自动启动米家" if self._autostart_supported
+            else "仅 Windows 打包版支持，源码运行时不会更改启动项",
+            self._autostart_supported and settings_store.get_autostart(), settings_store.set_autostart)
         self._autostart_toggle.setEnabled(self._autostart_supported)
-        autostart_row.addWidget(self._autostart_toggle)
+        self._tray_item, self._tray_label, self._tray_desc, self._tray_toggle = feature(
+            "显示系统托盘图标", "左键打开快捷面板。开启时关闭主窗口会最小化到托盘",
+            settings_store.get_minimize_to_tray(), settings_store.set_minimize_to_tray)
+        self._fab_item, self._fab_label, self._fab_desc, self._voice_fab_toggle = feature(
+            "语音控制悬浮按钮", "在主窗口右下角显示文字输入按钮，不影响托盘输入",
+            settings_store.get_voice_fab_enabled(), settings_store.set_voice_fab_enabled)
+        self._mode_item, self._mode_label, self._mode_desc, self._speaker_toggle = feature(
+            "语音指令交给小爱音箱执行", "开启后将文字发送至音箱并允许语音回复。关闭后仅在本机解析",
+            settings_store.get_speaker_enabled(), settings_store.set_speaker_enabled)
+        self._speaker_item, self._speaker_label, self._speaker_desc, row = self._make_item(
+            "默认指挥的音箱", "首选音箱离线时自动改用第一台在线音箱")
+        self._speaker_combo = themed_combo([])
+        self._speaker_combo.setFixedWidth(238)
+        row.addWidget(self._speaker_combo)
+        self.refresh_speakers(self._devices)
+        self._speaker_combo.currentIndexChanged.connect(self._select_speaker)
+        return self._build_scroll([self._autostart_item, self._tray_item, self._fab_item,
+                                   self._mode_item, self._speaker_item])
 
-        # ── 带快捷操作面板的系统托盘 ──
-        self._tray_item, self._tray_label, self._tray_desc, tray_row = self._make_item(
-            "带快捷操作面板的系统托盘",
-            "开启后，关闭主窗口时将最小化到系统托盘并启用托盘快捷操作面板")
-        self._tray_toggle = themed_switch()
-        self._tray_toggle.setChecked(settings_store.get_minimize_to_tray())
-        _sync_switch(self._tray_toggle)
-        tray_row.addWidget(self._tray_toggle)
-        self._tray_toggle.toggled.connect(self._on_tray_toggled)
+    def refresh_speakers(self, devices):
+        from mihomehub.core.models import online_speakers
+        self._devices = devices
+        speakers = online_speakers(devices)
+        combo = self._speaker_combo
+        options = [("自动（第一台在线音箱）" if speakers else "暂无在线小爱音箱", "")]
+        options.extend((f"{d.name} · {d.room_name or '未分配房间'}", d.did) for d in speakers)
+        preferred = settings_store.get_default_speaker_did()
+        if (options, preferred) == getattr(self, "_speaker_state", None):
+            return
+        self._speaker_state = (options, preferred)
+        combo.blockSignals(True)
+        combo.clear()
+        for label, did in options:
+            combo.addItem(label, did)
+        combo.setCurrentIndex(max(0, combo.findData(preferred)))
+        combo.blockSignals(False)
+        combo.setEnabled(bool(speakers))
+        self._speaker_item.setVisible(self._speaker_toggle.isChecked())
+        self._speaker_desc.setText("首选音箱离线时自动改用第一台在线音箱" if speakers
+                                   else "悬浮按钮已隐藏，可关闭上方开关使用本地模式")
 
-        # ── 以系统托盘方式启动（子设置，依赖父开关） ──
-        self._start_min_item, self._start_min_label, self._start_min_desc, start_min_row = \
-            self._make_item(
-                "以系统托盘方式启动",
-                "需开启系统托盘。下次启动时隐藏主窗口，首次使用、升级后首次启动或托盘不可用时仍显示主窗口")
-        self._start_min_toggle = themed_switch()
-        self._start_min_toggle.setChecked(
-            self._tray_toggle.isChecked() and settings_store.get_start_minimized())
-        _sync_switch(self._start_min_toggle)
-        start_min_row.addWidget(self._start_min_toggle)
+    def _select_speaker(self, index):
+        try:
+            settings_store.set_default_speaker_did(self._speaker_combo.itemData(index))
+        except OSError:
+            self._speaker_state = None
+            self.refresh_speakers(self._devices)
+            self._feature_error()
+            return
+        self._apply_features()
 
-        # ── 隐藏无可控制功能的设备 ──
-        self._hide_item, self._hide_label, self._hide_desc, hide_row = self._make_item(
-            "隐藏无可控制功能的设备",
-            "在主页和托盘隐藏音箱、无公开规格或规格无属性的设备。规格未知时暂时保留")
-        self._hide_toggle = themed_switch()
-        self._hide_toggle.setChecked(settings_store.get_hide_no_func_devices())
-        _sync_switch(self._hide_toggle)
-        hide_row.addWidget(self._hide_toggle)
+    def _save_feature(self, toggle, setter, value):
+        try:
+            setter(value)
+        except OSError:
+            toggle.blockSignals(True)
+            toggle.setChecked(not value)
+            toggle.blockSignals(False)
+            _sync_switch(toggle)
+            self._feature_error()
+            return
+        if toggle is not self._autostart_toggle:
+            self._apply_features()
 
-        # ── 自动检测新版本 ──
-        self._update_item, self._update_label, self._update_desc, update_row = self._make_item(
-            "自动检测新版本",
-            "启动时从 GitHub 检查新版本，发现更新时在主窗口底部提示")
-        self._update_toggle = themed_switch()
-        self._update_toggle.setChecked(settings_store.get_check_update_enabled())
-        _sync_switch(self._update_toggle)
-        update_row.addWidget(self._update_toggle)
+    def _apply_features(self):
+        self._speaker_item.setVisible(self._speaker_toggle.isChecked())
+        if hasattr(self.parent(), "apply_app_features"):
+            self.parent().apply_app_features()
 
-        return self._build_scroll([
-            self._autostart_item, self._tray_item,
-            self._start_min_item, self._hide_item, self._update_item,
-        ])
+    def _feature_error(self):
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.warning(self, "未能保存设置", "请检查启动项或数据目录的写入权限。")
 
     # ---------- 分类切换 ----------
 
@@ -569,6 +584,7 @@ class SettingsDialog(OverlayDialog):
 
     def _show_tab(self, index: int, animated: bool) -> None:
         """切页：直接替换后新页整体淡入（与主页房间切换同款观感）。"""
+        self._feature_hint.setVisible(index == _TAB_FEATURES)
         pages = (self._appearance_scroll, self._features_scroll)
         for i, page in enumerate(pages):
             if i != index:
@@ -596,37 +612,15 @@ class SettingsDialog(OverlayDialog):
         anim.finished.connect(_cleanup)
         anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
-    def _wire_board_page(self, page) -> None:
-        """把卡片页的即时预览信号接到主窗口，与旧独立入口行为一致。"""
-        parent = self.parent()
-        mapping = {
-            'content_changed': '_on_board_content_changed',
-            'enable_changed': '_on_board_enable_changed',
-            'opacity_changed': '_on_board_opacity_preview',
-            'background_changed': '_on_board_background_preview',
-            'topmost_changed': '_on_board_topmost_preview',
-            'locked_changed': '_on_board_lock_preview',
-            'card_size_changed': '_on_board_card_size_preview',
-            'radius_changed': '_on_board_radius_preview',
-            'accent_changed': '_on_board_accent_preview',
-            'snap_changed': '_on_board_snap_preview',
-            'bgimage_changed': '_on_board_bgimage_preview',
-        }
-        for signal_name, method_name in mapping.items():
-            signal = getattr(page, signal_name, None)
-            method = getattr(parent, method_name, None)
-            if signal is not None and callable(method):
-                signal.connect(method)
-
     # ---------- 样式 ----------
 
     def _apply_styles(self) -> None:
         """主题相关内联样式：构造与 retheme 共用。"""
         panel_card = f"QFrame {{ background: {SiColors.CARD}; border-radius: 10px; }}"
-        for item in (self._tray_item, self._start_min_item, self._fab_item,
+        for item in (self._tray_item, self._mode_item, self._fab_item,
                      self._theme_item, self._color_item, self._autostart_item,
-                     self._hide_item, self._scale_item,
-                     self._update_item, self._density_item):
+                     self._speaker_item, self._scale_item,
+                     self._density_item):
             item.setStyleSheet(panel_card)
             # 高度按内容自适应（不固定）：长描述换行后行自然变高，
             # 不会被固定 64px 裁掉；短描述保持紧凑。QScrollArea 负责
@@ -635,19 +629,21 @@ class SettingsDialog(OverlayDialog):
             # 与圆角不会被裁掉（此前最小高度 0，项多时首张卡上边框被切）。
             item.setSizePolicy(QSizePolicy.Policy.Preferred,
                                QSizePolicy.Policy.Minimum)
+        self._feature_hint.setStyleSheet(
+            f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
         self._title_label.setStyleSheet(
             f"color: {SiColors.TEXT_PRIMARY}; background: transparent;")
-        for label in (self._tray_label, self._start_min_label, self._fab_label,
+        for label in (self._tray_label, self._mode_label, self._fab_label,
                       self._theme_label, self._color_label, self._custom_label, self._autostart_label,
-                      self._hide_label, self._scale_label,
-                      self._update_label, self._density_label):
+                      self._speaker_label, self._scale_label,
+                      self._density_label):
             label.setStyleSheet(
                 f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 10pt;")
-        for desc in (self._tray_desc, self._start_min_desc, self._fab_desc,
+        for desc in (self._tray_desc, self._mode_desc, self._fab_desc,
                      self._theme_desc, self._color_desc, self._autostart_desc,
                      self._bg_custom_label,
-                     self._hide_desc, self._scale_desc,
-                     self._update_desc, self._density_desc):
+                     self._speaker_desc, self._scale_desc,
+                     self._density_desc):
             desc.setStyleSheet(
                 f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
         if getattr(self, "_cancel_btn", None) is not None:
@@ -684,13 +680,15 @@ class SettingsDialog(OverlayDialog):
             f"QLineEdit:disabled {{ color: {SiColors.TEXT_DISABLED}; }}")
         self._on_custom_text_changed(self._custom_edit.text())
         for switch in (self._voice_fab_toggle, self._autostart_toggle,
-                       self._tray_toggle, self._start_min_toggle, self._hide_toggle, self._update_toggle):
+                       self._tray_toggle, self._speaker_toggle):
             from PySide6.QtGui import QColor
             switch.style_data.background_color_starting = QColor(SiColors.THEME)
             switch.style_data.background_color_ending = QColor(SiColors.THEME)
             switch.style_data.thumb_color_checked = QColor(SiColors.SWITCH_THUMB)
             switch.update()
         # 界面缩放下拉同样随主题刷新（遗漏曾致切主题后仍保持旧深色样式）
+        apply_combo_qss(self._speaker_combo)
+        self._speaker_combo.set_arrow_color(SiColors.TEXT_SECONDARY)
         apply_combo_qss(self._scale_combo, editable=True)
         self._scale_combo.set_arrow_color(SiColors.TEXT_SECONDARY)
         # 分类 tab 颜色随主题刷新（style_data 是构造期求值的内联色）
@@ -725,7 +723,6 @@ class SettingsDialog(OverlayDialog):
         """主题切换：重设面板底色、全部内联样式与联动灰置态。"""
         super().retheme()
         self._apply_styles()
-        self._on_tray_toggled(self._tray_toggle.isChecked())
         self._apply_autostart_state(self._autostart_supported)
 
     def _on_color_selected(self, color: str) -> None:
@@ -986,16 +983,7 @@ class SettingsDialog(OverlayDialog):
             return
         if self._bg_edit.text().strip() and not self._commit_bg_edit():
             return
-        try:
-            settings_store.save_app_features(
-                tray=self._tray_toggle.isChecked(), minimized=self._start_min_toggle.isChecked(),
-                hide=self._hide_toggle.isChecked(), updates=self._update_toggle.isChecked())
-        except OSError:
-            from PySide6.QtWidgets import QMessageBox
-            QMessageBox.warning(self, "无法保存设置", "请检查数据目录的写入权限和剩余空间后重试。")
-            return
         board_store.set_bg(self._pending_bg)
-        settings_store.set_voice_fab_enabled(self._voice_fab_toggle.isChecked())
         settings_store.set_theme_mode(self._pending_mode)
         settings_store.set_theme_color(self._pending_color)
         settings_store.set_custom_theme_color(self._custom_value)
@@ -1006,15 +994,6 @@ class SettingsDialog(OverlayDialog):
         old_scale = self._original_ui_scale
         self._scale_changed = abs(self._pending_ui_scale - old_scale) >= 1e-6
         settings_store.set_ui_scale(self._pending_ui_scale)
-        # 仅在用户明确切换时修改 Run 值，避免覆盖其他安装或外部变更。
-        enabled = self._autostart_toggle.isChecked()
-        if self._autostart_supported and enabled != self._original_autostart:
-            try:
-                settings_store.set_autostart(enabled)
-            except OSError:
-                from PySide6.QtWidgets import QMessageBox
-                QMessageBox.warning(self, "开机自启动未保存",
-                                    "无法修改 Windows 启动项，请检查权限。其他设置已保存。")
         self.accept()
 
     def done(self, result) -> None:  # noqa: N802
@@ -1036,26 +1015,6 @@ class SettingsDialog(OverlayDialog):
             if hasattr(win, "preview_density"):
                 win.preview_density(self._original_density)
         super().done(result)
-
-    def _on_tray_toggled(self, enabled: bool) -> None:
-        """父开关变化时启用/禁用子设置项。"""
-        if not enabled:
-            self._start_min_toggle.setChecked(False)
-            _sync_switch(self._start_min_toggle)
-        self._start_min_toggle.setEnabled(enabled)
-        label_color = SiColors.TEXT_PRIMARY if enabled else SiColors.TEXT_SECONDARY
-        desc_color = SiColors.TEXT_SECONDARY
-        self._start_min_label.setStyleSheet(
-            f"color: {label_color}; background: transparent; font-size: 10pt;")
-        self._start_min_desc.setStyleSheet(
-            f"color: {desc_color}; background: transparent; font-size: 8pt;")
-        # SiSwitchRefactor 自绘不响应 setEnabled，用透明度灰化开关
-        if enabled:
-            self._start_min_toggle.setGraphicsEffect(None)
-        else:
-            eff = QGraphicsOpacityEffect(self._start_min_toggle)
-            eff.setOpacity(0.35)
-            self._start_min_toggle.setGraphicsEffect(eff)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)

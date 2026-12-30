@@ -34,6 +34,10 @@ class TypewriterPlaceholder(QObject):
         self._replay_timer.setInterval(_HOLD_BEFORE_REPLAY_MS)
         self._replay_timer.timeout.connect(self._replay)
 
+    def set_text(self, text):
+        self.stop(clear=True)
+        self._text = text
+
     def start(self) -> None:
         """从头播放；用户输入时 placeholder 自动隐去不受影响。"""
         self._timer.stop()

@@ -14,9 +14,8 @@
 """
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QColorDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -48,16 +47,6 @@ from mihomehub.ui.si_theme import (
 
 _OPACITY_MIN, _OPACITY_MAX = 30, 100  # 滑块刻度用整数百分比
 
-# 预设底色：黑 / 深灰 / 石墨 / 白 / 米白 / 墨蓝。
-# 前三个是"常驻桌面不刺眼"的主流选择，白色给浅色桌面，米白/墨蓝给配色党。
-_PRESET_BG = (
-    ("纯黑", "#000000"),
-    ("深夜灰", "#1e1f22"),
-    ("石墨", "#2c2e33"),
-    ("墨蓝", "#16202e"),
-    ("白", "#ffffff"),
-    ("米白", "#f5f1e8"),
-)
 _SWATCH = 26  # 色块边长
 
 
@@ -88,12 +77,8 @@ class BoardManagerDialog(OverlayDialog):
         # 设备 / 外观拆成两个独立窗口：一个窗口只做一件事，不再用页签互相切换
         self._page = 1 if initial_page else 0
         self.setWindowTitle("桌面卡片设置" if not title else str(title))
-        self._initial_page = initial_page
-        # 当前选中的底色：None=跟随主题。色块与取色器共用这一个状态
-        self._bg: str | None = self._store.get_bg()
         self._card_size: str = self._store.get_card_size()
         self._radius: int = self._store.get_radius()
-        self._accent: str | None = self._store.get_accent()
         self._show_room = self._store.get_show_room()
         self._show_metric = self._store.get_show_metric()
         self._show_status = self._store.get_show_status()
@@ -166,20 +151,6 @@ class BoardManagerDialog(OverlayDialog):
         back.clicked.connect(self.reject)
         return back
 
-    def _tab_qss(self, active: bool) -> str:
-        """与托盘管理的页签同一套观感（紧凑、不拉伸）。"""
-        if active:
-            return (
-                f"QPushButton {{ background: {SiColors.THEME}; border: 1px solid {SiColors.THEME};"
-                f" border-radius: 8px; padding: 0 18px; color: {SiColors.ON_THEME_TEXT};"
-                " font-weight: 600; }")
-        return (
-            f"QPushButton {{ background: {SiColors.CTRL_BG};"
-            f" border: 1px solid {SiColors.CTRL_BORDER};"
-            f" border-radius: 8px; padding: 0 18px; color: {SiColors.TEXT_PRIMARY};"
-            " font-weight: 600; }"
-            f"QPushButton:hover {{ background: {SiColors.CTRL_BG_HOVER}; }}")
-
     def _make_device_page(self) -> QWidget:
         page = QWidget()
         box = QVBoxLayout(page)
@@ -236,39 +207,22 @@ class BoardManagerDialog(OverlayDialog):
         return scroll, host
 
     def _make_style_page(self) -> QWidget:
-        # 外观项较多，必须放进滚动区：直接铺在页面上会被 QStackedWidget
-        # 压扁，分区标题和控件互相重叠（实测 900px 高窗口必现）
+        # 四个分区直接置于面板，避免滚动区视口在下方绘制灰底。
         inner = QWidget()
         box = QVBoxLayout(inner)
-        box.setContentsMargins(0, 0, 8, 0)
+        box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(10)
         box.addWidget(self._make_density_section())
         box.addWidget(self._make_fields_section())
         box.addWidget(self._make_opacity_section())
         box.addWidget(self._make_radius_section())
-        # 本页所有改动都即时生效，容易让人以为要按「保存」——
-        # 一句话说清「保存」只管设备清单
-        self._style_hint = QLabel("以上改动点击即生效，无需点「保存」；「保存」只保存卡片内容")
+        self._style_hint = QLabel("透明度仅用于当前卡片，其余设置由全部卡片共用。改动自动保存。")
         self._style_hint.setWordWrap(True)
         self._style_hint.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
         box.addWidget(self._style_hint)
         box.addStretch(1)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }"
-            f"QScrollBar::handle:vertical {{ background: {SiColors.LINE};"
-            " border-radius: 4px; min-height: 30px; }"
-            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical"
-            " { background: none; }")
-        scroll.setWidget(inner)
-        return scroll
+        return inner
 
     @staticmethod
     def _search_qss() -> str:
@@ -375,15 +329,7 @@ class BoardManagerDialog(OverlayDialog):
 
     def _make_opacity_section(self) -> QWidget:
         """透明度：滑块拖动即实时改 Board 窗口（所见即所得）。"""
-        box = QFrame()
-        box.setObjectName("boardSection")
-        box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        box.setStyleSheet(
-            f"QFrame#boardSection {{ background: {SiColors.CARD};"
-            f" border: 1px solid {SiColors.LINE}; border-radius: 10px; }}")
-        lay = QVBoxLayout(box)
-        lay.setContentsMargins(12, 8, 12, 10)
-        lay.setSpacing(6)
+        box, lay = self._make_section_box()
         head = QHBoxLayout()
         title = QLabel("透明度")
         title.setStyleSheet(
@@ -414,7 +360,7 @@ class BoardManagerDialog(OverlayDialog):
 
     def _refresh_opacity_hint(self, value: int) -> None:
         self._opacity_hint.setText(
-            f"{value}%　鼠标移上去自动恢复不透明" if value < 100 else "100%")
+            f"{value}%　悬停时不透明" if value < 100 else "100%")
 
     def opacity(self) -> float:
         return self._opacity_slider.value() / 100.0
@@ -538,66 +484,6 @@ class BoardManagerDialog(OverlayDialog):
         lay.setSpacing(6)
         return box, lay
 
-    def _make_background_section(self) -> QWidget:
-        """背景色：「背景色」单独一行做标题（右侧放当前值提示），
-        下一行排「跟随主题 / 自定义…」和预设色块，视觉层级更清楚。
-        """
-        box, lay = self._make_section_box()
-
-        # 标题行：标题单独一行，右端是当前取值提示（跟随主题 / 色号）
-        title_row = QHBoxLayout()
-        title_row.setSpacing(6)
-        title = QLabel("背景色")
-        title.setStyleSheet(
-            f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 9pt;")
-        title_row.addWidget(title)
-        title_row.addStretch(1)
-        self._bg_hint = QLabel()
-        self._bg_hint.setStyleSheet(
-            f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
-        title_row.addWidget(self._bg_hint)
-        lay.addLayout(title_row)
-
-        # 控件行 1：跟随主题 / 自定义
-        self._bg_chips: list[QPushButton] = []
-        # 索引 0 固定是「跟随主题」：refresh 时按它判断当前是否为自动模式
-        auto = self._make_text_chip("跟随主题", "深浅色主题切换时卡片自动适配")
-        auto.clicked.connect(lambda: self._choose_bg(None))
-        self._bg_chips.append(auto)
-        custom = self._make_text_chip("自定义颜色", "打开取色器，选任意颜色")
-        custom.clicked.connect(self._choose_custom_bg)
-        mode_row = QHBoxLayout()
-        mode_row.setSpacing(6)
-        mode_row.addWidget(auto)
-        mode_row.addWidget(custom)
-        mode_row.addStretch(1)
-        lay.addLayout(mode_row)
-
-        # 控件行 2：预设色块（单独一行，挤在一起会被裁切）
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        for label, color in _PRESET_BG:
-            chip = self._make_color_chip(color, label)
-            chip.clicked.connect(lambda _c=False, v=color: self._choose_bg(v))
-            row.addWidget(chip)
-            self._bg_chips.append(chip)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self._refresh_bg_ui()
-        return box
-
-    def _make_color_chip(self, color: str, tip: str) -> QPushButton:
-        chip = QPushButton()
-        chip.setCheckable(True)
-        chip.setFixedSize(_SWATCH, _SWATCH)
-        chip.setToolTip(tip)
-        chip.setCursor(Qt.CursorShape.PointingHandCursor)
-        chip.setStyleSheet(
-            f"QPushButton {{ background: {color}; border: 2px solid {SiColors.LINE};"
-            " border-radius: 13px; }"
-            f"QPushButton:checked {{ border: 2px solid {SiColors.THEME}; }}")
-        return chip
-
     def _make_text_chip(self, text: str, tip: str) -> QPushButton:
         chip = QPushButton(text)
         chip.setCheckable(True)
@@ -615,35 +501,6 @@ class BoardManagerDialog(OverlayDialog):
             f" color: {SiColors.TEXT_PRIMARY}; }}"
             f"QPushButton:hover {{ background: {SiColors.BTN_HOVER}; }}"
             f"QPushButton:checked {{ border: 2px solid {SiColors.THEME}; }}")
-
-    def _choose_bg(self, color: str | None) -> None:
-        """选中某个底色：立刻落盘并预览到真实卡片窗口。"""
-        self._bg = color
-        self._store.set_bg(color)
-        self._refresh_bg_ui()
-        self.background_preview.emit(color)
-
-    def _choose_custom_bg(self) -> None:
-        initial = QColor(self._bg) if self._bg else QColor(SiColors.WINDOW_BG)
-        picked = QColorDialog.getColor(initial, self, "选择卡片背景色")
-        if picked.isValid():
-            self._choose_bg(picked.name())
-
-    def _refresh_bg_ui(self) -> None:
-        # 自动 + 预设色块按当前值勾选；自定义颜色时所有色块都不选中，
-        # 提示里显示具体色号（用户自己挑的颜色不在预设里）
-        current = (self._bg or "").lower()
-        for chip in self._bg_chips:
-            chip.setChecked(False)
-        if self._bg is None:
-            self._bg_chips[0].setChecked(True)
-            self._bg_hint.setText("跟随主题")
-        else:
-            for idx, (_label, color) in enumerate(_PRESET_BG, start=1):
-                if color.lower() == current:
-                    self._bg_chips[idx].setChecked(True)
-                    break
-            self._bg_hint.setText(current)
 
     # ---------- 底部按钮 ----------
 
@@ -770,29 +627,20 @@ class BoardManagerDialog(OverlayDialog):
         for btn in self._checks.values():
             btn.setText("✓" if btn.isChecked() else "+")
             btn.setStyleSheet(check_toggle_qss(28))
-        for label in (self._opacity_hint,
-                      getattr(self, "_bg_hint", None), self._style_hint):
+        for label in (self._opacity_hint, self._radius_hint, self._density_hint, self._style_hint):
             if label is None:
                 continue
             label.setStyleSheet(
                 f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
         self._subtitle.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 9pt;")
-        for i, btn in enumerate(getattr(self, "_tab_buttons", [])):
-            btn.setStyleSheet(self._tab_qss(i == self._stack.currentIndex()))
         for box in self.findChildren(QFrame):
             if box.objectName() == "boardSection":
                 box.setStyleSheet(
                     f"QFrame#boardSection {{ background: {SiColors.CARD};"
                     f" border: 1px solid {SiColors.LINE}; border-radius: 10px; }}")
-        # 背景色块与置顶勾选框的内联样式同样要重刷（色块内容色不变）
-        for chip in getattr(self, "_bg_chips", ()):
-            if chip.text():
-                chip.setStyleSheet(self._text_chip_qss())
-        # 自绘复选框的颜色在 paint 时取当前调色板，重绘即可跟随主题
-        for chk in (getattr(self, "_lock_check", None), getattr(self, "_topmost_check", None)):
-            if chk is not None:
-                chk.update()
+        for chip in (*self._field_chips.values(), *self._density_chips.values()):
+            chip.setStyleSheet(self._text_chip_qss())
         for btn in (getattr(self, "_cancel_btn", None), getattr(self, "_ok_btn", None)):
             if btn is not None:
                 btn.setStyleSheet(self._plain_btn_qss(btn is self._ok_btn))
@@ -800,6 +648,6 @@ class BoardManagerDialog(OverlayDialog):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         # 设置项挪进「外观」页后，设备页可以把整块高度让给列表
-        self._center_on_screen(360 + 32, 620 + 32)
+        self._center_on_screen(360 + 32, (510 if self._page else 620) + 32)
         self.raise_()
         self._fade_in()

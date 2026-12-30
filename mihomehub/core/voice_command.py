@@ -147,7 +147,7 @@ def parse_command(text, devices, *, home=None, room=None):
         raise CommandError(f"匹配多台，请指定房间或完整名称（{choices}）")
     d = matches[0]
     if is_speaker(d):
-        raise CommandError("本地助手不控制实体音箱")
+        raise CommandError("本地模式不控制实体音箱")
     if d.online is not True:
         raise CommandError(f"{d.name}离线或状态未知")
     kinds = device_kinds(d)

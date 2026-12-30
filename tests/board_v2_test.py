@@ -154,6 +154,34 @@ class WidgetsBoardV2Test(unittest.TestCase):
         self.assertFalse(board_store.get_show_metric())
         self.assertFalse(board_store.get_show_status())
 
+    def test_status_dot_and_background_pixels_follow_settings(self):
+        from mihomehub.core.models import DeviceInfo
+        board_store.save_devices(["light"])
+        board = self.board
+        board.set_devices([DeviceInfo("light", "灯", "test.light.a", "家", "房间", True)], {})
+        board.set_previewing(True)
+        board.show()
+        self.app.processEvents()
+        card = board._cards["light"]
+
+        def dot():
+            image = card.grab().toImage()
+            ratio = image.devicePixelRatio()
+            return image.pixelColor(round((card.width() - 14) * ratio), round(14 * ratio))
+
+        on = dot()
+        board.set_field_visibility(status=False)
+        self.assertNotEqual(on, dot())
+        board.set_field_visibility(status=True)
+        self.assertEqual(on, dot())
+        for value in (0.30, 0.65, 1.00):
+            board.set_opacity(value)
+            image = board.grab().toImage()
+            self.assertAlmostEqual(image.pixelColor(round(5 * image.devicePixelRatio()),
+                                                    image.height() // 2).alphaF(), value, delta=.01)
+            self.assertEqual(board_store.get_opacity(), value)
+        board.hide()
+
     def test_snap_toggle(self):
         self.board.set_snap(False)
         self.assertFalse(board_store.get_snap())

@@ -25,12 +25,13 @@ _DEFAULTS: dict = {
     "theme": "system",  # system / light / dark
     "theme_color": "green",
     "custom_theme_color": "#333333",
-    "hide_no_func_devices": False,
+    "speaker_enabled": True,
+    "default_speaker_did": "",
     "ui_scale": 1.0,    # 界面缩放个人微调乘数（叠加在系统 DPI 缩放之上），需重启生效
     "device_card_density": "standard",
     "tray_columns": 2,  # 托盘快捷窗口卡片列数：1 或 2
     "tray_position": None,  # screen name and logical offsets within its work area
-    "check_update_enabled": True,  # 启动时自动检查 GitHub 新版本
+    "check_update_enabled": False,  # 启动时自动检查 GitHub 新版本
     "tray_intro_seen": False,  # First-use guidance for the click-only tray controls.
     "metrics_selection": {},  # did -> 卡片副标题要显示的属性名列表
 }
@@ -42,11 +43,11 @@ def _read_raw() -> dict:
     raw = _json_store.read_json(_json_store.data_file(_FILENAME), copy.deepcopy(_DEFAULTS))
     if raw.get("version") != _VERSION:
         return copy.deepcopy(_DEFAULTS)
-    raw.pop("default_speaker_did", None)  # 旧版输出音箱，下一次保存时清理
+    raw.pop("hide_no_func_devices", None)
     for k, v in _DEFAULTS.items():
         raw.setdefault(k, copy.deepcopy(v))
     # 手工编辑或旧版迁移后的字符串 "false" 不能按非空字符串判作开启。
-    for key in ("minimize_to_tray", "start_minimized", "hide_no_func_devices",
+    for key in ("minimize_to_tray", "start_minimized", "speaker_enabled", "voice_fab_enabled",
                 "check_update_enabled", "tray_intro_seen"):
         value = raw[key]
         if not isinstance(value, bool):
@@ -58,12 +59,28 @@ def _write_raw(raw: dict) -> None:
     _json_store.write_json(_json_store.data_file(_FILENAME), raw)
 
 
-def save_app_features(*, tray: bool, minimized: bool, hide: bool, updates: bool) -> None:
-    """四个本地选项一起落盘，避免父子开关部分写入或失败后误报成功。"""
+def _save_feature(key, value):
     raw = _read_raw()
-    raw.update(minimize_to_tray=tray, start_minimized=tray and minimized,
-               hide_no_func_devices=hide, check_update_enabled=updates)
+    raw[key] = value
+    if key == "minimize_to_tray" and not value:
+        raw["start_minimized"] = False
     _json_store.write_json(_json_store.data_file(_FILENAME), raw, strict=True)
+
+
+def get_speaker_enabled() -> bool:
+    return _read_raw()["speaker_enabled"]
+
+
+def set_speaker_enabled(value: bool) -> None:
+    _save_feature("speaker_enabled", bool(value))
+
+
+def get_default_speaker_did() -> str:
+    return str(_read_raw()["default_speaker_did"] or "")
+
+
+def set_default_speaker_did(did: str) -> None:
+    _save_feature("default_speaker_did", str(did or ""))
 
 
 def get_minimize_to_tray() -> bool:
@@ -72,9 +89,7 @@ def get_minimize_to_tray() -> bool:
 
 
 def set_minimize_to_tray(value: bool) -> None:
-    raw = _read_raw()
-    raw["minimize_to_tray"] = bool(value)
-    _write_raw(raw)
+    _save_feature("minimize_to_tray", bool(value))
 
 
 def get_start_minimized() -> bool:
@@ -113,25 +128,12 @@ def set_start_minimized(value: bool) -> None:
 
 
 def get_voice_fab_enabled() -> bool:
-    """是否启用本地助手悬浮对话按钮，默认 True。"""
+    """是否启用语音控制悬浮对话按钮，默认 True。"""
     return bool(_read_raw().get("voice_fab_enabled", True))
 
 
 def set_voice_fab_enabled(value: bool) -> None:
-    raw = _read_raw()
-    raw["voice_fab_enabled"] = bool(value)
-    _write_raw(raw)
-
-
-def get_hide_no_func_devices() -> bool:
-    """是否隐藏无可控制功能的设备（无 spec / spec 无属性），默认关闭。"""
-    return bool(_read_raw().get("hide_no_func_devices", False))
-
-
-def set_hide_no_func_devices(value: bool) -> None:
-    raw = _read_raw()
-    raw["hide_no_func_devices"] = bool(value)
-    _write_raw(raw)
+    _save_feature("voice_fab_enabled", bool(value))
 
 
 def get_tray_columns() -> int:
@@ -164,8 +166,8 @@ def set_tray_position(value: dict | None) -> None:
 
 
 def get_check_update_enabled() -> bool:
-    """启动时是否自动检查 GitHub 新版本，默认开启。"""
-    return bool(_read_raw().get("check_update_enabled", True))
+    """兼容旧版偏好，当前版本已暂停更新检查。"""
+    return bool(_read_raw().get("check_update_enabled", False))
 
 
 def set_check_update_enabled(value: bool) -> None:

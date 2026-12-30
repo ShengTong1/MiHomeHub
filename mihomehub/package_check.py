@@ -52,7 +52,7 @@ def check_login(report_path):
     return 0 if report['ok'] else 1
 
 
-def check_startup(entrypoint, report_path, *, upgrade=False, board=False):
+def check_startup(entrypoint, report_path, *, upgrade=False, board=False, features=False):
     """Run the real main-window/event-loop path with no account or cloud jobs."""
     from contextlib import ExitStack
     from tempfile import TemporaryDirectory
@@ -90,12 +90,14 @@ def check_startup(entrypoint, report_path, *, upgrade=False, board=False):
             if upgrade:
                 report['checks'].append('upgrade-first-launch-visible-with-saved-tray-start')
             if board:
-                _check_board_windows(application, window, Path(report_path), report)
+                _check_board_windows(application, window, Path(report_path), report, features=features)
+            if features:
+                _check_features(application, window, Path(report_path), report)
         except Exception as error:
             report.update(ok=False, error=f'{type(error).__name__}: {error}')
         finally:
             window._force_quit = True
-            application.quit()
+            application.exit(0)
 
     try:
         with TemporaryDirectory() as folder, ExitStack() as stack:
@@ -119,7 +121,7 @@ def check_startup(entrypoint, report_path, *, upgrade=False, board=False):
     return 0 if report['ok'] else 1
 
 
-def _check_board_windows(application, window, report_path, report):
+def _check_board_windows(application, window, report_path, report, *, features=False):
     """Render the actual desktop window and open its settings with synthetic devices."""
     from PySide6.QtWidgets import QLabel, QPushButton
     from mihomehub.core import board_store, boards_store
@@ -166,8 +168,111 @@ def _check_board_windows(application, window, report_path, report):
         raise RuntimeError("Could not capture desktop board settings")
     report['checks'].extend(('full-desktop-device-names', 'desktop-board-settings'))
     report['device_pixel_ratio'] = board.devicePixelRatioF()
+    if features:
+        from PySide6.QtTest import QTest
+        QTest.qWait(260)
+        dialog.grab().save(str(report_path.with_suffix(".settings.png")))
+        store = boards_store.BoardStoreView(board_id)
+        for value, status in ((30, False), (100, True)):
+            dialog._opacity_slider.setValue(value)
+            dialog._field_chips["status"].click()
+            application.processEvents()
+            image = board.grab().toImage()
+            x = round(5 * image.devicePixelRatio())
+            alpha = image.pixelColor(x, image.height() // 2).alpha()
+            if (abs(alpha - 255 * value / 100) > 2 or board._show_status != status
+                    or store.get_show_status() != status or store.get_opacity() != value / 100):
+                raise RuntimeError(f"Board preview mismatch: {value}, {status}, {alpha}")
+            image.save(str(report_path.with_suffix(f".board-{value}.png")))
+            report["checks"].append(f"board-alpha-{alpha}-status-{status}")
+        dialog._density_chips["compact"].click()
+        dialog._radius_slider.setValue(18)
+        dialog._field_chips["room"].click()
+        dialog._field_chips["metric"].click()
+        if (board._radius != 18 or board._card_size != "compact" or board._show_room
+                or board._show_metric or store.get_radius() != 18 or store.get_show_room()
+                or store.get_show_metric() or store.get_card_size() != "compact"):
+            raise RuntimeError("Other board settings did not persist")
+        report["checks"].append("board-size-radius-room-metrics")
     dialog.close()
     board.close()
+
+
+def _check_features(application, window, report_path, report):
+    """Offline real-window check. Never use the production Run entry."""
+    from unittest.mock import patch
+    from uuid import uuid4
+    from PySide6.QtTest import QTest
+    from mihomehub.core import settings_store as store
+    from mihomehub.core.models import DeviceInfo
+    from mihomehub.ui.settings_dialog import SettingsDialog
+
+    window._logged_out = window._reconnecting = window._load_active = False
+    window._network_online = True
+    window._all_devices.append(DeviceInfo("sample-s", "小爱音箱", "xiaomi.wifispeaker.demo",
+                                          "模拟家庭", "书房", True))
+    window._sync_access_ui()
+    window._update_tray_devices()
+    dialog = SettingsDialog(window, devices=window._all_devices)
+    dialog.show()
+    QTest.qWait(300)
+    if not dialog._panel.grab().save(str(report_path.with_suffix(".theme.png"))):
+        raise RuntimeError("Theme screenshot failed")
+    page = dialog._appearance_scroll
+    if page.verticalScrollBar().maximum() or page.horizontalScrollBar().maximum():
+        raise RuntimeError(f"Theme page overflow: {page.verticalScrollBar().maximum()}, "
+                           f"{page.horizontalScrollBar().maximum()}")
+    dialog.show_tab(1)
+    QTest.qWait(300)
+    dialog._speaker_combo.setCurrentIndex(1)
+    if not dialog._panel.grab().save(str(report_path.with_suffix(".features.png"))):
+        raise RuntimeError("Features screenshot failed")
+    if not store.get_speaker_enabled() or store.get_default_speaker_did() != "sample-s":
+        raise RuntimeError("Default speaker selection failed")
+    report["checks"].append("theme-no-overflow-speaker-selected")
+    if report["packaged"]:
+        import winreg
+        key = r"Software\MiHomeHubTest-" + uuid4().hex
+        with patch.object(store, "_RUN_KEY", key):
+            try:
+                dialog._autostart_toggle.click()
+                if not store.get_autostart():
+                    raise RuntimeError("Autostart registration failed")
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                    report["autostart"] = winreg.QueryValueEx(handle, store._RUN_VALUE_NAME)[0]
+                dialog._panel.grab().save(str(report_path.with_suffix(".autostart.png")))
+                dialog._autostart_toggle.click()
+                if store.get_autostart():
+                    raise RuntimeError("Autostart removal failed")
+            finally:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+        report["checks"].append("isolated-run-register-remove")
+    elif dialog._autostart_toggle.isEnabled():
+        raise RuntimeError("Source must not register the Python interpreter")
+    else:
+        report["checks"].append("source-autostart-disabled")
+    for enabled in (False, True):
+        dialog._tray_toggle.click()
+        application.processEvents()
+        if window._tray.is_available() != enabled or store.get_minimize_to_tray() != enabled:
+            raise RuntimeError(f"Tray registration mismatch: {enabled}")
+        dialog._voice_fab_toggle.click()
+        if window._voice_fab.isHidden() == enabled or store.get_voice_fab_enabled() != enabled:
+            raise RuntimeError("Voice button mismatch")
+        dialog._speaker_toggle.click()
+        if store.get_speaker_enabled() != enabled:
+            raise RuntimeError("Speaker mode mismatch")
+        QTest.qWait(250)
+        dialog._panel.grab().save(str(report_path.with_suffix(f".switches-{enabled}.png")))
+    dialog.reject()
+    window._tray.show_quick()
+    QTest.qWait(260)
+    if not window._tray.is_quick_visible():
+        raise RuntimeError("Tray popup unavailable")
+    window._tray._quick.grab().save(str(report_path.with_suffix(".quick.png")))
+    window._tray.hide_quick()
+    report["checks"].extend(("tray-disable-enable-popup", "voice-button-and-mode"))
+
 
 
 def check_package(report_path: str) -> int:

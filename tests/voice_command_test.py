@@ -208,3 +208,15 @@ def test_multiple_light_channels_do_not_guess_brightness():
     with pytest.raises(CommandError):
         execute_command(parse_command("挂灯亮度50%", DEVICES), service)
     service.write_prop.assert_not_called()
+
+
+def test_only_explicit_text_directive_reaches_mock_wifi_speaker():
+    svc = object.__new__(MijiaService)
+    svc._device_index = {"s": (SPEAKER.model, "spec", "小爱"), "l": (LIGHT.model, "spec", "灯")}
+    svc._device_cache = {"s": Mock(), "l": Mock()}
+    for did, args in (("l", ["模拟", 0]), ("s", ["模拟", 1]), ("s", ["模拟"]), ("s", None)):
+        with pytest.raises(ServiceError):
+            svc.run_action(did, "execute-text-directive", _in=args)
+    svc.run_action("s", "execute-text-directive", _in=["模拟", 0])
+    svc._device_cache["s"].run_action.assert_called_once_with("execute-text-directive", _in=["模拟", 0])
+    assert not svc._device_cache["l"].mock_calls

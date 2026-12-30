@@ -221,6 +221,9 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == '--check-startup':
         from mihomehub.package_check import check_startup
         raise SystemExit(check_startup(main, sys.argv[2]))
+    if len(sys.argv) == 3 and sys.argv[1] == '--check-features':
+        from mihomehub.package_check import check_startup
+        raise SystemExit(check_startup(main, sys.argv[2], board=True, features=True))
     if len(sys.argv) == 3 and sys.argv[1] == '--check-board-startup':
         from mihomehub.package_check import check_startup
         raise SystemExit(check_startup(main, sys.argv[2], board=True))

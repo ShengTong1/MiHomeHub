@@ -73,8 +73,6 @@ from mihomehub.ui.si_theme import SiColors
 # 卡片与窗口的尺寸基准
 _DEFAULT_COLUMNS = 3
 _COLLAPSE_HEIGHT = 32
-# 悬停恢复不透明 / 移开回落的过渡时长：太短像瞬变，太长显得拖沓
-_OPACITY_FADE_MS = 180
 _MARGIN = 12          # 根面板左右留白
 # 底部留白单独给一个更小的值：卡片本身就带圆角与边框，底边再留 10px
 # 会在单排时变成一条"空行"（用户实测截图反馈），与行间距对齐即可
@@ -473,7 +471,9 @@ class _PanelFrame(QFrame):
             Qt.TransformationMode.SmoothTransformation)
         off_x = (scaled.width() - self.width()) // 2
         off_y = (scaled.height() - self.height()) // 2
+        painter.setOpacity(self.parentWidget()._paint_alpha)
         painter.drawPixmap(-off_x, -off_y, scaled)
+        painter.setOpacity(1.0)
         painter.setClipping(False)
         if self._border_color is not None:
             pen = QPen(self._border_color)
@@ -1121,6 +1121,8 @@ class WidgetsBoard(QWidget):
             self._show_status = bool(status)
             if persist:
                 self._store.set_show_status(self._show_status)
+            for card in getattr(self, "_cards", {}).values():
+                card.update()
         self._refresh_subtitles()
 
     def set_filter(self, home: str | None, room: str | None,
@@ -1354,20 +1356,16 @@ class WidgetsBoard(QWidget):
         """按当前配色表重设所有内联样式（主题切换与改背景色共用）。"""
         p = self._palette
         r = self._radius
-        if self._bg_image:
-            # 有背景图时底板自绘，样式表让出底色，避免盖住图片
-            self._root.setStyleSheet(
-                "QFrame#boardPanel { background: transparent; border: none; }")
-        else:
-            self._root.setStyleSheet(
-                f"QFrame#boardPanel {{ background: {p.window_bg};"
-                f" border: 1px solid {p.line}; border-radius: {r}px; }}")
+        # 顶层 paintEvent 统一绘制带 alpha 的底色，内层不能再铺实色。
+        self._root.setStyleSheet(
+            f"QFrame#boardPanel {{ background: transparent; border: 1px solid {p.line};"
+            f" border-radius: {r}px; }}")
         if isinstance(self._root, _PanelFrame):
             self._root.set_radius_px(r)
             self._root.set_border_color(
                 QColor(self.accent()) if self._accent else QColor(p.line))
         self._bar.setStyleSheet(
-            f"QFrame#boardBar {{ background: {p.window_bg};"
+            f"QFrame#boardBar {{ background: transparent;"
             f" border: 1px solid {p.line}; border-radius: {r}px; }}")
         self._title.setStyleSheet(
             f"color: {p.text_secondary}; background: transparent;")
@@ -1426,50 +1424,13 @@ class WidgetsBoard(QWidget):
         self._refresh_filter_buttons()
 
 
-    def _apply_opacity(self, *, animate: bool = False) -> None:
-        """按「悬停恢复」状态设置窗口透明度。
-
-        animate=True 只给鼠标进出用：从 30% 瞬间跳到 100% 太突兀，用一段
-        短过渡；拖动透明度滑块、切换置顶重建窗口等场景必须即时，否则
-        滑块跟手性会被动画拖慢。
-        """
-        # 管理对话框打开时预览透明度：暂停「悬停恢复不透明」，
-        # 否则鼠标移到对话框上经过卡片会把预览值顶回 1.0
-        previewing = self.property("previewing")
-        opaque = self._force_opaque and not previewing
-        target = 1.0 if opaque else self._opacity
-        # 关键：不要再对窗口用 setWindowOpacity。
-        # 无边框 + 半透明窗口一旦被设成 <1 的 windowOpacity，Windows 会把它
-        # 变成分层窗口（layered），未被圆角覆盖的区域就会被合成为纯黑 ——
-        # 这正是「第一张卡正常、新建卡四角发黑」的真正原因（新建卡默认
-        # opacity=0.92，老卡是 1.0）。改为把透明度画进颜色 alpha，窗口
-        # 本身始终 1.0 不透明，圆角外依旧透出桌面。
-        self._stop_opacity_anim()
-        self.setWindowOpacity(1.0)
-        self._paint_alpha = float(target)
+    def _apply_opacity(self) -> None:
+        # 无边框分层窗口不能调 windowOpacity，否则圆角外可能出现黑边。
+        opaque = self._force_opaque and not self.property("previewing")
+        self._paint_alpha = 1.0 if opaque else self._opacity
         self.update()
-
-    def _stop_opacity_anim(self) -> None:
-        anim = getattr(self, "_opacity_anim", None)
-        if anim is not None:
-            anim.stop()
-
-    def _animate_window_opacity(self, target: float) -> None:
-        """悬停恢复/移开回落：从当前值短动画过渡到目标值。"""
-        current = self.windowOpacity()
-        if abs(current - target) < 0.005:
-            self._stop_opacity_anim()
-            return
-        anim = getattr(self, "_opacity_anim", None)
-        if anim is None:
-            anim = QPropertyAnimation(self, b"windowOpacity", self)
-            anim.setDuration(_OPACITY_FADE_MS)
-            anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
-            self._opacity_anim = anim
-        anim.stop()
-        anim.setStartValue(current)
-        anim.setEndValue(target)
-        anim.start()
+        for card in getattr(self, "_cards", {}).values():
+            card.apply_background()
 
     def set_opacity(self, value: float, *, persist: bool = True) -> None:
         """设定透明度；persist=True 时同步落盘（滑块拖动过程每步都落盘）。"""
@@ -1489,13 +1450,13 @@ class WidgetsBoard(QWidget):
     def enterEvent(self, event) -> None:  # noqa: N802
         # 鼠标进入即恢复不透明：半透明时文字难读、看不清开关状态
         self._force_opaque = True
-        self._apply_opacity(animate=True)
+        self._apply_opacity()
         self._refresh_lock_btn()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._force_opaque = False
-        self._apply_opacity(animate=True)
+        self._apply_opacity()
         btn = getattr(self, "_lock_btn", None)
         if btn is not None:
             btn.hide()
@@ -2100,10 +2061,7 @@ class WidgetsBoard(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         # 首次显示直接使用目标面板透明度，避免依赖后台动画。
-        self._stop_opacity_anim()
-        # 同样改用底色 alpha 表达透明度，窗口本身保持不透明
-        self._paint_alpha = float(self._opacity)
-        self.setWindowOpacity(1.0)
+        self._apply_opacity()
         super().showEvent(event)
         # 显示时把隐藏期间累积的读数补回卡片
         self._refresh_subtitles()
@@ -2708,7 +2666,7 @@ class WidgetsBoard(QWidget):
         path.addRoundedRect(_QR(self.rect()), r, r)
         painter.setClipPath(path)
         _bg = _QC(self._palette.window_bg)
-        _bg.setAlphaF(max(0.0, min(1.0, getattr(self, "_paint_alpha", 1.0))))
+        _bg.setAlphaF(0.0 if self._root._bg_pixmap and not self._collapsed else self._paint_alpha)
         painter.fillRect(self.rect(), _bg)
         painter.end()
 
@@ -2717,12 +2675,6 @@ class WidgetsBoard(QWidget):
         if not self._collapsed:
             self._remember_geometry()
         self._position_lock_btn()
-
-    def _fade_in(self) -> None:
-        """从全透明淡入到目标不透明度，用现成的透明度动画，避免首帧黑闪。"""
-        if not self.isVisible():
-            return
-        self._apply_opacity(animate=True)
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self._save_geometry()
@@ -2836,7 +2788,7 @@ class _MetricLine(QWidget):
         fm_room = QFontMetrics(QFont("Microsoft YaHei UI", base_pt))
         fm_value = QFontMetrics(QFont("Microsoft YaHei UI", base_pt + 1,
                                       QFont.Weight.DemiBold))
-        pill_h = min(18, max(14, fm_value.height() + 4))
+        pill_h = fm_value.height() + 6
         self.setFixedHeight(fm_room.height() + pill_h + 8)
 
     # ---- 数据 ----
@@ -2908,6 +2860,13 @@ class _MetricLine(QWidget):
         entries = line2.split(" · ")
         required = sum(19 + fm_value.horizontalAdvance(v) + fm_unit.horizontalAdvance(u)
                        for v, u in tokens) + 4 * (len(tokens) - 1)
+        if len(tokens) == 2 and len(entries) == 1 and required > width:
+            # 两枚读数胶囊过宽时，优先用紧凑文字保留两项读数。
+            plain = " ".join(v + unit for v, unit in tokens)
+            if fm_room.horizontalAdvance(plain) <= width:
+                line2, tokens = plain, []
+            else:
+                entries = [v + unit for v, unit in tokens]
         if len(entries) == 2 and (len(tokens) != 2 or required > width):
             painter.setFont(room_font)
             painter.setPen(QColor(muted))
@@ -2939,7 +2898,7 @@ class _MetricLine(QWidget):
 
         # 第二行：读数胶囊依次排布，宽度不足整枚省略（不会切半个数字）
         _PAD, _GAP, _DOT = 6, 4, 3
-        pill_h = min(18, max(14, fm_value.height() + 4))
+        pill_h = fm_value.height() + 6
         x = 0
         for value, unit in tokens:
             vw = fm_value.horizontalAdvance(value)
@@ -3189,7 +3148,7 @@ class _BoardCard(QFrame):
         parts: list[str] = []
         if self._board._show_room and dev.room_name:
             parts.append(dev.room_name)
-        if dev.online is None:
+        if self._board._show_status and dev.online is None:
             parts.append("未知")
         if dev.online and self._board._show_metric and metrics:
             parts.append(metrics)
@@ -3198,7 +3157,9 @@ class _BoardCard(QFrame):
 
     def set_subtitle(self, text: str) -> None:
         self._sub.set_text(text, self._online)
-        full = f"{self._device.name} · {self._device.room_name} · {presence_label(self._online)}"
+        full = self._device.name
+        if self._board._show_status and self._online is not None:
+            full += f" · {presence_label(self._online)}"
         if text:
             full += f"\n{text}"
         self.setToolTip(full)
@@ -3220,15 +3181,22 @@ class _BoardCard(QFrame):
             self._drop_target = active
             self.update()
 
-    def retheme(self) -> None:
+    def apply_background(self):
         # 配色由卡片统一给出：跟随主题或用户挑的固定背景色
         p = self._board.palette
         r = self._board.card_radius()
+        card, hover = QColor(p.card), QColor(p.card_hover)
+        for color in (card, hover):
+            color.setAlphaF(self._board._paint_alpha)
         self.setStyleSheet(
-            f"QFrame#boardCard {{ background: {p.card};"
+            f"QFrame#boardCard {{ background: {card.name(QColor.HexArgb)};"
             f" border: 1px solid {p.line}; border-radius: {r}px; }}"
-            f"QFrame#boardCard:hover {{ background: {p.card_hover};"
+            f"QFrame#boardCard:hover {{ background: {hover.name(QColor.HexArgb)};"
             f" border-color: {p.card_border_hover}; }}")
+
+    def retheme(self) -> None:
+        self.apply_background()
+        p = self._board.palette
         color = p.text_primary if self._online else p.offline_text
         self._name.set_ink(color)
         self._sub.update()
@@ -3242,18 +3210,19 @@ class _BoardCard(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         # 右上角状态点：在线绿点，离线灰点（替代正文里的「在线」字样）
-        dot_r = 3.0
-        cx = self.width() - 14.0
-        cy = 14.0
-        halo = QColor(SiColors.ONLINE if self._online else self._board.palette.offline_sub)
-        halo.setAlpha(60)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(halo)
-        painter.drawEllipse(QRectF(cx - dot_r - 1.8, cy - dot_r - 1.8,
-                                   (dot_r + 1.8) * 2, (dot_r + 1.8) * 2))
-        painter.setBrush(QColor(SiColors.ONLINE if self._online
-                                else self._board.palette.offline_sub))
-        painter.drawEllipse(QRectF(cx - dot_r, cy - dot_r, dot_r * 2, dot_r * 2))
+        if self._board._show_status and self._online is not None:
+            dot_r = 3.0
+            cx = self.width() - 14.0
+            cy = 14.0
+            halo = QColor(SiColors.ONLINE if self._online else self._board.palette.offline_sub)
+            halo.setAlpha(60)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(halo)
+            painter.drawEllipse(QRectF(cx - dot_r - 1.8, cy - dot_r - 1.8,
+                                       (dot_r + 1.8) * 2, (dot_r + 1.8) * 2))
+            painter.setBrush(QColor(SiColors.ONLINE if self._online
+                                    else self._board.palette.offline_sub))
+            painter.drawEllipse(QRectF(cx - dot_r, cy - dot_r, dot_r * 2, dot_r * 2))
         if not self._drop_target:
             painter.end()
             return

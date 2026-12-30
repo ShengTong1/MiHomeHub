@@ -145,3 +145,7 @@ def speaker_identity(model: str, spec_type: str) -> bool:
 
 def is_speaker(device: DeviceInfo) -> bool:
     return speaker_identity(getattr(device, "model", ""), getattr(device, "spec_type", ""))
+
+
+def online_speakers(devices):
+    return [d for d in devices if d.online and "wifispeaker" in (d.model or "").lower()]

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MiHome-Windows: 米家设备的 Windows 桌面控制端
 # Copyright (C) 2026 MiHome-Windows contributors
-"""本地助手悬浮球。回车后仅向主窗口提交文字。"""
+"""语音控制悬浮球。回车后仅向主窗口提交文字。"""
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -33,7 +33,7 @@ _SHADOW_PAD = 22
 BOTTOM_RESERVED_HEIGHT = 40
 
 # 占位提示全文（打字节奏与停留时长在 typewriter 模块统一定义）
-_HINT_FULL = "本地助手 · 输入“关闭显示器挂灯”，回车执行"
+_HINT_FULL = "语音控制 · 输入“关闭显示器挂灯”，回车执行"
 
 
 class VoiceFab(QWidget):
@@ -76,7 +76,7 @@ class VoiceFab(QWidget):
         self._ball = QPushButton(self)
         self._ball.setObjectName("voiceBall")
         self._ball.setCursor(Qt.PointingHandCursor)
-        self._ball.setAccessibleName("输入本地设备指令")
+        self._ball.setAccessibleName("输入语音指令")
         self._ball.setIcon(qta.icon('mdi.keyboard-outline', color=SiColors.ON_THEME_TEXT))
         self._ball.setIconSize(QSize(36, 36))
         self._glow = QGraphicsDropShadowEffect(self._ball)
@@ -90,6 +90,15 @@ class VoiceFab(QWidget):
         self._apply_geometry()
 
     # ---------- 展开/收起 ----------
+
+    def set_mode(self, speaker):
+        if getattr(self, "_speaker_mode", None) == speaker:
+            return
+        self._speaker_mode = speaker
+        self.collapse()
+        hint = "小爱同学 · 输入文字，回车发送" if speaker else "语音控制 · 本地模式，回车执行"
+        self._typewriter.set_text(hint)
+        self._ball.setToolTip(hint)
 
     def _toggle(self) -> None:
         if self._expanded:

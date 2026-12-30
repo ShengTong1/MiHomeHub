@@ -510,9 +510,22 @@ class MijiaService:
         except Exception as exc:
             raise _wrap_error(exc, f"设置属性 {name} 失败") from exc
 
-    def run_action(self, did: str, name: str) -> None:
+    def run_action(self, did: str, name: str, *, _in=None) -> None:
         self._require_control_access()
-        if _blocked_action(name):
+        # 仅开放小爱文字指令，普通面板仍禁止音箱读写和播放动作。
+        if name == "execute-text-directive" and _in is not None:
+            model = self._device_index.get(did, ("",))[0] or ""
+            if ("wifispeaker" not in model.lower() or not isinstance(_in, list)
+                    or len(_in) != 2 or not isinstance(_in[0], str)
+                    or not _in[0].strip() or _in[1] != 0):
+                raise ServiceError("无效的小爱音箱或指令")
+            dev = self._get_device(did, directive=True)
+            try:
+                dev.run_action(name, _in=_in)
+            except Exception as exc:
+                raise _wrap_error(exc, "发送小爱指令失败") from exc
+            return
+        if _in is not None or _blocked_action(name):
             raise ServiceError("不支持音箱或文本播放动作")
         dev = self._get_device(did)
         if self._is_split_parent(did):
@@ -526,11 +539,11 @@ class MijiaService:
         return any(speaker_identity(*self._device_index.get(key, ("", ""))[:2])
                    for key in (did, _device_address(did)[0]))
 
-    def _get_device(self, did: str) -> mijiaDevice:
+    def _get_device(self, did: str, *, directive=False) -> mijiaDevice:
         if did not in self._device_index and _device_address(did)[0] not in self._device_index:
             self._refresh_device_index()
-        if self._speaker_target(did):
-            raise ServiceError("音箱仅展示列表信息，不提供读写或动作控制")
+        if self._speaker_target(did) and not directive:
+            raise ServiceError("音箱仅支持通过语音控制发送文字指令")
         if did not in self._device_index and _device_address(did)[0] not in self._device_index:
             raise ServiceError("设备不在当前账号列表中")
         # 按 did 缓存实例，面板切换时才不会反复打接口

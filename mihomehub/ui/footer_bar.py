@@ -8,7 +8,6 @@ from mihomehub.ui.si_theme import SiColors
 
 
 class FooterBar(QFrame):
-    check_requested = Signal()
     update_requested = Signal()
     account_requested = Signal()
 
@@ -27,8 +26,8 @@ class FooterBar(QFrame):
         layout.setSpacing(12)
         layout.setAlignment(Qt.AlignVCenter)
         self.version = QPushButton(f'当前版本号:v{__version__}')
-        self.version.setAccessibleName('检查新版本')
-        self.version.clicked.connect(self.check_requested)
+        # 暂停检查更新，保留版本信息。
+        self.version.setEnabled(False)
         layout.addWidget(self.version)
         self.update_button = QPushButton()
         self.update_button.clicked.connect(self.update_requested)
@@ -45,8 +44,7 @@ class FooterBar(QFrame):
         # 右下角退出登录已按产品要求移除，账号操作统一走右上角菜单。
         self.account = QPushButton('退出登录')
         self.account.hide()
-        for button in (self.version, self.update_button):
-            button.setCursor(Qt.PointingHandCursor)
+        self.update_button.setCursor(Qt.PointingHandCursor)
         self.set_status('')
         self.retheme()
 

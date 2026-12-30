@@ -34,7 +34,7 @@ class LookSectionTest(unittest.TestCase):
     def test_features_page_drops_update_and_diag(self):
         self.assertFalse(hasattr(self.dlg, "_update_check_btn"))
         self.assertFalse(hasattr(self.dlg, "_diag_btn"))
-        self.assertTrue(hasattr(self.dlg, "_update_toggle"))  # 自动检测新版本保留
+        self.assertFalse(hasattr(self.dlg, "_update_toggle"))
 
     def test_background_controls_without_mode_selector(self):
         self.assertFalse(hasattr(self.dlg, "_theme_combo"))

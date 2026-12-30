@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MiHome-Windows: 米家设备的 Windows 桌面控制端
 # Copyright (C) 2026 MiHome-Windows contributors
-"""托盘左键快捷窗口：设备/场景行、本地指令条。"""
+"""托盘左键快捷窗口：设备/场景行、语音指令条。"""
 
 from mihomehub.core.device_controls import presence_label
 from PySide6.QtCore import (
@@ -232,7 +232,7 @@ class TrayQuickWindow(QDialog):
         send_btn.setFixedSize(28, 28)
         send_btn.setIcon(qta.icon('mdi.keyboard-outline', color=SiColors.ON_THEME_TEXT))
         send_btn.setIconSize(QSize(24, 24))
-        send_btn.setAccessibleName("执行本地指令")
+        send_btn.setAccessibleName("执行语音指令")
         send_btn.setCursor(Qt.PointingHandCursor)
         send_btn.setAutoDefault(False)
         send_btn.setStyleSheet(
@@ -243,7 +243,7 @@ class TrayQuickWindow(QDialog):
         voice_lay.addWidget(send_btn)
         self._voice_frame.hide()
         # 占位打字机与主页悬浮球共用同一实现：常量、节奏、停留
-        self._hint_full = "本地助手 · 输入“关闭显示器挂灯”"
+        self._hint_full = "语音控制 · 输入“关闭显示器挂灯”"
         self._typewriter = TypewriterPlaceholder(self._voice_edit, self._hint_full)
 
         # 底部输入框：占满宽度
@@ -394,6 +394,8 @@ class TrayQuickWindow(QDialog):
 
     def set_devices(self, devices: list[DeviceInfo], known_power: dict[str, bool | None]) -> None:
         """由主窗口在设备列表刷新后调用，传入全量设备与开关记忆。"""
+        from mihomehub.core.models import online_speakers
+        self._has_speaker = bool(online_speakers(devices))
         self._all_tray_devices = [d for d in devices if tray_eligible(d)]
         self._refresh_home_menu()
         self._devices = [d for d in self._all_tray_devices
@@ -450,6 +452,15 @@ class TrayQuickWindow(QDialog):
 
     def _update_voice_bar(self) -> None:
         ready = self._access_state == 'ready'
+        from mihomehub.core.settings_store import get_speaker_enabled
+        speaker = get_speaker_enabled()
+        hint = "小爱同学 · 输入文字，回车发送" if speaker else "语音控制 · 本地模式"
+        if speaker and not getattr(self, "_has_speaker", False):
+            hint = "暂无在线小爱音箱，可切换本地模式"
+        if self._hint_full != hint:
+            self._voice_edit.clear()
+            self._hint_full = hint
+            self._typewriter.set_text(hint)
         was_visible = self._voice_frame.isVisible()
         self._voice_frame.setVisible(ready)
         if ready and self.isVisible():
@@ -1019,7 +1030,7 @@ class TrayQuickWindow(QDialog):
         self._tray_dids = tray_store.load()
         self._tray_order = tray_store.load_order()
         self._rebuild()
-        # 本地指令条显隐需在计算弹出位置前确定，以便窗口高度正确
+        # 语音指令条显隐需在计算弹出位置前确定，以便窗口高度正确
         self._update_voice_bar()
         # 先显示并同步高度，再计算弹出位置，避免首帧用未校正高度导致压住任务栏
         self._show_immediately()

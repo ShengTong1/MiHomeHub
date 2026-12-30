@@ -44,6 +44,8 @@ class AvailabilityTest(unittest.TestCase):
             patcher = patch(target, **kwargs)
             patcher.start()
             self.addCleanup(patcher.stop)
+        from mihomehub.core import settings_store
+        settings_store.set_speaker_enabled(False)
         self.window = MainWindow()
         self.quick = self.window._tray._quick
         self.speaker = DeviceInfo('speaker', 'Speaker', 'xiaomi.wifispeaker.test', 'Home', 'Room', True)

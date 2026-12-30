@@ -700,7 +700,7 @@ QFrame#toastCard {
     border-radius: 10px;
 }
 
-/* ---------- 本地助手悬浮球 ---------- */
+/* ---------- 语音控制悬浮球 ---------- */
 
 QPushButton#voiceBall {
     background: $THEME;
