@@ -1,17 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """本地定时管理与设备开关编辑。"""
 
+from dataclasses import replace
+
+import qtawesome as qta
 from PySide6.QtCore import Qt, QTime
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QStackedWidget,
-    QTimeEdit, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QStackedWidget, QTimeEdit, QVBoxLayout, QWidget,
 )
 
 from mihomehub.core.device_controls import supports_card_power
 from mihomehub.core.scheduler import DAILY, WEEKDAYS, Rule
-from .check_box import SiCheckBox
-from .si_theme import SiColors, primary_button_qss, secondary_button_qss
+from .device_card import device_icon_name
+from .overlay_dialog import OverlayDialog
+from .si_theme import (
+    SiColors, check_toggle_qss, primary_button_qss, secondary_button_qss,
+    themed_combo, themed_switch,
+)
 
 WEEK = "一二三四五六日"
 PRESETS = {"每天": DAILY, "工作日（周一至周五）": WEEKDAYS, "仅一次": ()}
@@ -27,54 +34,98 @@ def cycle(days):
 def button(text, slot, primary=False):
     btn = QPushButton(text)
     btn.setAutoDefault(False)
-    btn.setStyleSheet(primary_button_qss() if primary else secondary_button_qss())
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    style = primary_button_qss if primary else secondary_button_qss
+    btn.setStyleSheet(style("7px 18px") + f"QPushButton:focus {{ border: 1px solid {SiColors.THEME_DIM}; }}")
     btn.clicked.connect(slot)
     return btn
 
 
-class ScheduleDialog(QDialog):
+class _TimeEdit(QTimeEdit):
+    def wheelEvent(self, event):
+        # 和设置页下拉框一样，滚动表单时不修改值。
+        event.ignore()
+
+
+class ScheduleDialog(OverlayDialog):
+    PANEL_TONE = 2
+
     def __init__(self, scheduler, devices, parent=None):
         super().__init__(parent)
         self.scheduler = scheduler
         self.devices = {d.did: d for d in devices if supports_card_power(d)}
         self.setWindowTitle("定时任务")
-        self.resize(560, 425)
-        self.setMinimumWidth(500)
         self.setStyleSheet(f"""
-            QDialog {{ background: {SiColors.DIALOG_BG_1}; }}
-            QLabel, QCheckBox {{ color: {SiColors.TEXT_PRIMARY}; }}
-            QLabel#hint {{ color: {SiColors.TEXT_SECONDARY}; }}
-            QListWidget, QComboBox, QTimeEdit, QAbstractItemView {{
-                color: {SiColors.TEXT_PRIMARY}; background: {SiColors.SURFACE};
-                border: 1px solid {SiColors.LINE}; border-radius: 8px; padding: 6px;
-                selection-background-color: {SiColors.ACCENT_SURFACE};
-                selection-color: {SiColors.TEXT_PRIMARY};
-            }}
-            QLineEdit {{ color: {SiColors.TEXT_PRIMARY}; background: transparent; }}
-            QListWidget::item {{ padding: 9px; border: 1px solid transparent; border-radius: 6px; }}
-            QListWidget::item:selected {{
-                background: {SiColors.ACCENT_SURFACE}; border-color: {SiColors.ACCENT_BORDER};
-                color: {SiColors.TEXT_PRIMARY};
-            }}
+            QLabel {{ color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 10pt; }}
+            QLabel#hint {{ color: {SiColors.TEXT_SECONDARY}; font-size: 8pt; }}
+            QFrame#scheduleCard {{ background: {SiColors.CARD}; border-radius: 10px; }}
+            QScrollArea, QWidget#formHost, QListWidget {{ background: transparent; border: none; }}
+            QScrollBar:vertical {{ background: transparent; width: 6px; margin: 0; }}
+            QScrollBar::handle:vertical {{ background: {SiColors.SCROLLBAR}; border-radius: 3px; min-height: 30px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ height: 0; background: none; }}
+            QListWidget {{ color: {SiColors.TEXT_PRIMARY}; outline: none; }}
+            QListWidget::item {{ padding: 12px; margin-bottom: 8px; background: {SiColors.CARD};
+                                 border: 1px solid transparent; border-radius: 10px; }}
+            QListWidget::item:selected {{ background: {SiColors.ACCENT_SURFACE};
+                border-color: {SiColors.ACCENT_BORDER}; color: {SiColors.TEXT_PRIMARY}; }}
+            QTimeEdit {{ color: {SiColors.TEXT_PRIMARY}; background: {SiColors.SURFACE};
+                border: 1px solid {SiColors.LINE}; border-radius: 8px; font-size: 11pt; }}
+            QTimeEdit:focus, QComboBox:focus {{ border-color: {SiColors.THEME}; }}
+            QTimeEdit QLineEdit {{ color: {SiColors.TEXT_PRIMARY}; background: transparent; }}
         """)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout = QVBoxLayout(self._panel)
+        layout.setContentsMargins(20, 16, 20, 18)
         layout.setSpacing(12)
+        header = QHBoxLayout()
         self.title = QLabel("定时任务")
-        self.title.setStyleSheet("font-size: 18px; font-weight: 600")
-        layout.addWidget(self.title)
-        hint = QLabel("按电脑本地时间执行。请保持应用运行并登录，错过指定分钟不补执行。")
+        self.title.setStyleSheet("font-size: 13pt; font-weight: 600;")
+        header.addWidget(self.title, 1)
+        close = self._make_close_button()
+        close.setAutoDefault(False)
+        close.setAccessibleName("关闭定时任务")
+        header.addWidget(close)
+        layout.addLayout(header)
+        hint = QLabel("按电脑本地时间执行。请保持应用运行并登录，错过的任务不会补执行。")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.pages = QStackedWidget()
-        layout.addWidget(self.pages)
+        layout.addWidget(self.pages, 1)
         self.message = QLabel()
         self.message.setWordWrap(True)
+        self.message.setStyleSheet(f"color: {SiColors.ERROR_TEXT}; font-size: 9pt;")
         layout.addWidget(self.message)
         self._build_list()
         self._build_form()
         self.refresh()
+        (self.tasks if self.tasks.count() else self.add_btn).setFocus()
+
+    def showEvent(self, event):
+        if not self._fill_parent_window():
+            self._center_on_screen(680, 600)
+        super().showEvent(event)
+        self._fade_in()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        w, h = min(620, self.width() - 32), min(508, self.height() - 32)
+        self._panel.setGeometry((self.width() - w) // 2, (self.height() - h) // 2, w, h)
+        self._place_overlay()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.pages.currentIndex():
+            self.cancel()
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            focus = self.focusWidget()
+            if isinstance(focus, QPushButton):
+                focus.click()
+            elif self.pages.currentIndex():
+                self.save()
+            elif self.selected():
+                self.edit()
+        else:
+            super().keyPressEvent(event)
 
     def _build_list(self):
         page = QWidget()
@@ -85,6 +136,10 @@ class ScheduleDialog(QDialog):
         self.tasks.currentItemChanged.connect(self._selection)
         self.tasks.itemDoubleClicked.connect(lambda _: self.edit())
         layout.addWidget(self.tasks)
+        self.empty = QLabel()
+        self.empty.setObjectName("hint")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.empty, 1)
         row = QHBoxLayout()
         layout.addLayout(row)
         self.toggle_btn = button("停用", self.toggle)
@@ -96,52 +151,141 @@ class ScheduleDialog(QDialog):
         self.add_btn = button("新建定时", self.add, True)
         row.addWidget(self.add_btn)
 
+    def _card(self, title, description, control):
+        card = QFrame()
+        card.setObjectName("scheduleCard")
+        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 10, 14, 10)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        labels = QVBoxLayout()
+        labels.setSpacing(3)
+        labels.addWidget(QLabel(title))
+        hint = QLabel(description)
+        hint.setObjectName("hint")
+        labels.addWidget(hint)
+        row.addLayout(labels, 1)
+        control.setAccessibleName(title)
+        row.addWidget(control, 2 if control is self.device else 0)
+        self.body.addWidget(card)
+        return layout
+
     def _build_form(self):
         page = QWidget()
         self.pages.addWidget(page)
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        form = QFormLayout()
-        form.setSpacing(12)
-        layout.addLayout(form)
-        self.device = QComboBox()
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        host = QWidget()
+        host.setObjectName("formHost")
+        self.body = QVBoxLayout(host)
+        self.body.setContentsMargins(0, 0, 4, 0)
+        self.body.setSpacing(8)
+        self.scroll.setWidget(host)
+        layout.addWidget(self.scroll)
+        self.device = themed_combo([], editable=True)
+        self.device.setMinimumWidth(180)
+        self.device.setMaximumWidth(360)
+        self.device.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.device.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.device.setEditable(True)
-        self.device.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.device.completer().setFilterMode(Qt.MatchFlag.MatchContains)
-        self.device.completer().setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self.device.lineEdit().setPlaceholderText("输入名称或房间，选择匹配的设备")
+        self.device.lineEdit().setPlaceholderText("搜索设备名称或房间")
         for d in self.devices.values():
             label = f"{d.name} · {d.home_name} / {d.room_name} · {d.did}"
             if d.online is not True:
                 label += "（离线或未知）"
-            self.device.addItem(label, d.did)
-        form.addRow("设备", self.device)
-        self.action = QComboBox()
+            self.device.addItem(qta.icon(device_icon_name(d.model), color=SiColors.THEME_DIM), label, d.did)
+        completer = QCompleter(self.device.model(), self.device)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.device.setCompleter(completer)
+        self.device.activated.connect(lambda: self.device.lineEdit().setCursorPosition(0))
+        completer.popup().setStyleSheet(f"""
+            QListView {{ background: {SiColors.CARD}; color: {SiColors.TEXT_PRIMARY};
+                border: 1px solid {SiColors.LINE}; selection-background-color: {SiColors.ACCENT_SURFACE};
+                selection-color: {SiColors.TEXT_PRIMARY}; }}
+            QListView::item {{ padding: 6px; }}
+        """)
+        self.device_card = self._card("设备", "仅显示支持开关的设备", self.device)
+        self.action = themed_combo([])
         self.action.addItem("打开", "on")
         self.action.addItem("关闭", "off")
-        form.addRow("动作", self.action)
-        self.time = QTimeEdit()
+        self.action.setFixedWidth(176)
+        self._card("执行动作", "到点后切换设备电源", self.action)
+
+        self.time = _TimeEdit()
+        self.time.setAccessibleName("执行时间")
         self.time.setDisplayFormat("HH:mm")
-        form.addRow("时间", self.time)
-        self.repeat = QComboBox()
-        self.repeat.addItems([*PRESETS, "自定义星期"])
-        form.addRow("重复", self.repeat)
+        self.time.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.time.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.time.setFixedSize(96, 32)
+        clock = QWidget()
+        steps = QHBoxLayout(clock)
+        steps.setContentsMargins(0, 0, 0, 0)
+        steps.setSpacing(8)
+        for delta, symbol, name in ((-1, "−", "减少一分钟"), (1, "+", "增加一分钟")):
+            step = button(symbol, lambda _, n=delta: self.time.setTime(self.time.time().addSecs(n * 60)))
+            step.setFixedSize(32, 32)
+            step.setAutoRepeat(True)
+            step.setAccessibleName(name)
+            step.setToolTip(name)
+            step.setStyleSheet(secondary_button_qss("0px", font_size="12pt"))
+            steps.addWidget(step)
+        steps.insertWidget(1, self.time)
+        self._card("执行时间", "24 小时制，已过的时间顺延至下个执行日", clock)
+        self.repeat = themed_combo([*PRESETS, "自定义星期"])
+        self.repeat.setFixedWidth(176)
+        self.repeat_card = self._card("重复", "选择执行频率或指定星期", self.repeat)
         self.custom = QWidget()
         row = QHBoxLayout(self.custom)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.days = [SiCheckBox("周" + name) for name in WEEK]
-        for box in self.days:
-            row.addWidget(box)
-        form.addRow(self.custom)
+        row.setContentsMargins(0, 4, 0, 0)
+        row.addStretch()
+        self.days = []
+        for name in WEEK:
+            day = QPushButton(name)
+            day.setAccessibleName("周" + name)
+            day.setAutoDefault(False)
+            day.setCheckable(True)
+            day.setCursor(Qt.CursorShape.PointingHandCursor)
+            day.setFixedSize(32, 32)
+            day.setStyleSheet(check_toggle_qss(32) + f"QPushButton:focus {{ border: 2px solid {SiColors.THEME_DIM}; }}")
+            self.days.append(day)
+            row.addWidget(day)
+        self.repeat_card.addWidget(self.custom)
         self.repeat.currentTextChanged.connect(lambda label: self.custom.setVisible(label not in PRESETS))
-        layout.addStretch()
+        self.enabled = themed_switch()
+        self.enabled.setAutoDefault(False)
+        self._card("启用定时", "关闭后保留任务，暂停执行", self.enabled)
+        self.device.currentIndexChanged.connect(self._clear_field_error)
+        self.repeat.currentIndexChanged.connect(self._clear_field_error)
+        for day in self.days:
+            day.toggled.connect(self._clear_field_error)
+        self.body.addStretch()
         row = QHBoxLayout()
         layout.addLayout(row)
         row.addStretch()
         row.addWidget(button("取消", self.cancel))
-        self.save_btn = button("保存", self.save, True)
+        self.save_btn = button("保存定时", self.save, True)
         row.addWidget(self.save_btn)
+
+    def _clear_field_error(self):
+        if self.message.parentWidget() is not self._panel:
+            self._error("")
+
+    def _error(self, text, control=None):
+        target = self._panel.layout()
+        if control is self.device:
+            target = self.device_card
+        elif control is not None:
+            target = self.repeat_card
+        if self.message.parentWidget() is not target.parentWidget():
+            target.addWidget(self.message)
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
+        if control is not None:
+            control.setFocus()
+            self.scroll.ensureWidgetVisible(control)
 
     def selected(self):
         item = self.tasks.currentItem()
@@ -166,6 +310,8 @@ class ScheduleDialog(QDialog):
             text = (f"{rule.time}    {action}   {name}（{rule.did[-6:]}）\n"
                     f"{cycle(rule.days)}   ·   {when}{status}")
             item = QListWidgetItem(text, self.tasks)
+            if d:
+                item.setIcon(qta.icon(device_icon_name(d.model), color=SiColors.THEME_DIM))
             item.setToolTip(text)
             item.setData(Qt.ItemDataRole.UserRole, rule.id)
             if rule == selected:
@@ -177,7 +323,10 @@ class ScheduleDialog(QDialog):
             hint = "" if self.tasks.count() else "暂无任务，点击「新建定时」添加设备开关。"
             if not self.devices:
                 hint = "没有支持开关的设备，请登录并刷新设备列表。"
-            self.message.setText(self.scheduler.error or hint)
+            self.empty.setText(hint)
+            self.empty.setVisible(not self.tasks.count())
+            self.tasks.setVisible(bool(self.tasks.count()))
+            self._error(self.scheduler.error)
 
     def toggle(self):
         rule = self.selected()
@@ -212,31 +361,40 @@ class ScheduleDialog(QDialog):
         for i, box in enumerate(self.days):
             box.setChecked(i in days)
         self.pages.setCurrentIndex(1)
-        self.message.setText("已到或已过的时间从下个符合条件的日期开始。停用的任务保存后仍需启用。")
+        self.enabled.setChecked(rule.enabled if rule else True)
+        self.enabled.setProgressImmediate(float(self.enabled.isChecked()))
+        self._error("")
+        self.scroll.verticalScrollBar().setValue(0)
+        if rule:
+            self.device.lineEdit().setCursorPosition(0)
+            self.action.setFocus()
+        else:
+            self.device.setFocus()
 
     def save(self):
         index = self.device.currentIndex()
         if index < 0 or self.device.currentText() != self.device.itemText(index):
-            self.message.setText("请从匹配列表中选择一台设备。")
+            self._error("请从匹配列表中选择一台设备。", self.device)
             return
         days = PRESETS.get(self.repeat.currentText())
         if days is None:
             days = tuple(i for i, box in enumerate(self.days) if box.isChecked())
             if not days:
-                self.message.setText("请至少选择一天。")
+                self._error("请至少选择一天。", self.days[0])
                 return
         if self.editing and self.scheduler.rules.get(self.editing.id) is not self.editing:
-            self.message.setText("任务状态已变化，请取消后重新编辑。")
+            self._error("任务状态已变化，请取消后重新编辑。")
             return
         rule = Rule.create(self.device.currentData(), self.time.time().toString("HH:mm"),
                            self.action.currentData(), days, previous=self.editing)
+        rule = replace(rule, enabled=self.enabled.isChecked())
         self._commit(lambda: self.scheduler.put(rule), rule.id)
 
     def _commit(self, operation, select_id=None):
         try:
             operation()
         except OSError:
-            self.message.setText("保存失败，请检查数据目录权限。")
+            self._error("保存失败，请检查数据目录权限。")
             return
         self.cancel()
         if select_id:
@@ -249,3 +407,4 @@ class ScheduleDialog(QDialog):
         self.title.setText("定时任务")
         self.pages.setCurrentIndex(0)
         self.refresh()
+        (self.tasks if self.tasks.count() else self.add_btn).setFocus()

@@ -49,7 +49,22 @@ _CARD_DENSITY_SIZES = {
 _SHADOW_L, _SHADOW_T, _SHADOW_R, _SHADOW_B = 0, 0, 0, 0
 _SHADOW_MAX = 1
 
-# 离线卡片的灰置配色：背景更暗、文字更灰，hover 不提亮
+
+
+def device_icon_name(model: str) -> str:
+    model_icons = {
+        "wifispeaker": "mdi.speaker",
+        "light": "mdi.lightbulb-outline",
+        "plug": "mdi.power-socket-eu",
+        "sensor": "mdi.thermometer",
+        "humidifier": "mdi.water-outline",
+        "airpurifier": "mdi.air-filter",
+        "curtain": "mdi.blinds",
+        "camera": "mdi.cctv",
+    }
+    return next((value for key, value in model_icons.items() if key in model),
+                "mdi.devices")
+
 
 class DeviceCard(SiRowCard):
     power_clicked = Signal(str)  # did
@@ -126,19 +141,7 @@ class DeviceCard(SiRowCard):
         # 柔和底色托住图标：产品图带透明边时不至于悬空，纯线条图标也更立体
         self._icon_label.setStyleSheet(
             "background: rgba(64, 120, 255, 0.06); border-radius: 13px; border: none;")
-        model_icons = {
-            "wifispeaker": "mdi.speaker",
-            "light": "mdi.lightbulb-outline",
-            "plug": "mdi.power-socket-eu",
-            "sensor": "mdi.thermometer",
-            "humidifier": "mdi.water-outline",
-            "airpurifier": "mdi.air-filter",
-            "curtain": "mdi.blinds",
-            "camera": "mdi.cctv",
-        }
-        icon = next((value for key, value in model_icons.items() if key in device.model),
-                    "mdi.devices")
-        self._fallback_icon = icon
+        self._fallback_icon = device_icon_name(device.model)
         self._apply_fallback_icon()
 
         # 左侧文字列整体垂直居中，与右侧电源钮同一水平轴

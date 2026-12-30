@@ -8,8 +8,9 @@ import json
 from unittest.mock import Mock, patch
 
 import pytest
-from PySide6.QtCore import QTime
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import Qt, QTime
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from mihomehub.core.scheduler import DAILY, WEEKDAYS, Rule, Scheduler
 from mihomehub.ui.schedule_dialog import ScheduleDialog
@@ -226,6 +227,67 @@ def test_manage_dialog(window):
     finally:
         dlg.close()
         dlg.deleteLater()
+
+
+@pytest.fixture
+def editor(window):
+    dlg = ScheduleDialog(window._schedules.scheduler, window._all_devices, window)
+    dlg.show()
+    dlg.add()
+    QApplication.processEvents()
+    try:
+        yield dlg
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+
+
+def test_schedule_editor_validation_and_escape(editor):
+    editor.save()
+    assert editor.message.isVisible() and editor.device.hasFocus()
+    assert editor.message.parentWidget() is editor.device_card.parentWidget()
+    editor.device.setCurrentIndex(0)
+    assert editor.message.isHidden()
+    editor.repeat.setCurrentText("自定义星期")
+    for day in editor.days:
+        day.setChecked(False)
+    editor.save()
+    assert editor.message.isVisible() and editor.days[0].hasFocus()
+    assert not editor.scheduler.rules
+    QTest.keyClick(editor.days[0], Qt.Key.Key_Space)
+    assert editor.message.isHidden()
+    QTest.keyClick(editor.days[0], Qt.Key.Key_Escape)
+    assert editor.pages.currentIndex() == 0 and not editor.scheduler.rules
+
+
+def test_schedule_editor_enable_and_return(editor):
+    editor.device.setCurrentIndex(0)
+    editor.repeat.setCurrentText("仅一次")
+    editor.enabled.click()
+    editor.save_btn.setFocus()
+    QTest.keyClick(editor.save_btn, Qt.Key.Key_Return)
+    saved = editor.selected()
+    assert not saved.enabled and saved.days == ()
+    editor.edit()
+    assert not editor.enabled.isChecked()
+    editor.enabled.click()
+    editor.save()
+    assert Scheduler(editor.scheduler.path).rules[saved.id].enabled
+    editor.edit()
+    editor.scheduler.put(editor.selected().toggle())
+    editor.save()
+    assert "状态已变化" in editor.message.text()
+    assert not editor.selected().enabled
+
+
+def test_schedule_editor_small_window(editor):
+    editor.resize(540, 380)
+    editor.repeat.setCurrentText("自定义星期")
+    QApplication.processEvents()
+    assert editor.scroll.verticalScrollBar().maximum() > 0
+    assert editor.scroll.horizontalScrollBar().maximum() == 0
+    assert editor.save_btn.isVisibleTo(editor)
+    assert editor._panel.rect().contains(editor.save_btn.mapTo(editor._panel, editor.save_btn.rect().bottomRight()))
 
 
 def test_account_switch_isolates_schedules(window):
