@@ -322,7 +322,7 @@ def test_packaged_migration_does_not_overwrite(scheduler, monkeypatch):
     from mihomehub.core import _json_store
     root = scheduler.path.parent
     monkeypatch.setenv("LOCALAPPDATA", str(root))
-    monkeypatch.setenv("MIJIADECK_DATA_DIR", str(root / "MiHomeHub"))
+    monkeypatch.setenv("MIHOMEHUB_DATA_DIR", str(root / "MiHomeHub"))
     monkeypatch.setattr(_json_store, "_KNOWN_FILES", ("schedules.json",))
     source = root / "MiHome-Windows" / "schedules.json"
     source.parent.mkdir()
@@ -355,4 +355,27 @@ def test_schedule_rows_hide_did_toggle_target_and_rollback(window):
         assert not dlg.tasks.itemWidget(dlg.tasks.item(1)).switch.isChecked()
         assert "保存失败" in dlg.message.text()
     finally:
+        dlg.deleteLater()
+
+
+def test_keyboard_current_row_is_not_a_selection(window):
+    scheduler = window._schedules.scheduler
+    for time in ("07:00", "18:00"):
+        scheduler.put(Rule.create(window._all_devices[0].did, time, "on"))
+    dlg = ScheduleDialog(scheduler, window._all_devices, window)
+    try:
+        dlg.show()
+        dlg.tasks.setFocus()
+        QApplication.processEvents()
+        for key, expected in [(Qt.Key_Down, "18:00"), (Qt.Key_Up, "07:00")]:
+            QTest.keyClick(dlg.tasks, key)
+            assert dlg.selected().time == expected
+            assert not dlg.tasks.selectedItems()
+        QTest.keyClick(dlg.tasks, Qt.Key_Down)
+        scheduler.put(dlg.selected().toggle())
+        dlg.refresh()
+        assert dlg.selected().time == "18:00"
+        assert not dlg.selected().enabled
+    finally:
+        dlg.close()
         dlg.deleteLater()

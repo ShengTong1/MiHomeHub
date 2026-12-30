@@ -4,12 +4,12 @@ from pathlib import Path
 
 def patch_http_stream_server(path: Path):
     text = path.read_text(encoding='utf-8')
-    if 'MIJIADECK_GOP_BOOTSTRAP' in text:
+    if 'MIHOMEHUB_GOP_BOOTSTRAP' in text:
         return
     replacements = [
         ('    private final List<Viewer> viewers = new CopyOnWriteArrayList<>();',
          '''    private final List<Viewer> viewers = new CopyOnWriteArrayList<>();
-    // MIJIADECK_GOP_BOOTSTRAP: a viewer may arrive after the first keyframe.
+    // MIHOMEHUB_GOP_BOOTSTRAP: a viewer may arrive after the first keyframe.
     // Keep only one complete GOP, bounded by both payload bytes and frames.
     private static final int BOOTSTRAP_MAX_BYTES = 16 * 1024 * 1024;
     private static final int BOOTSTRAP_MAX_FRAMES = 400;

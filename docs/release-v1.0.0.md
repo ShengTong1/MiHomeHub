@@ -1,3 +1,5 @@
+> 历史版本存档。以下旧程序名和附件名仅供迁移参考，当前功能及安装方式请见 [MiHomeHub](../README.md)。
+
 # MijiaDeck v1.0.0
 
 米家 / 小米智能设备的 Windows 桌面控制台。
@@ -34,4 +36,4 @@
 
 MijiaDeck is a third-party Windows dashboard for Xiaomi Mi Home (Mijia). This release includes device cards, system tray quick controls, scenes, XiaoAI text commands and light/dark themes. Download the Windows x64 ZIP, extract the entire folder and run `MijiaDeck.exe`; Python installation is not required. The optional experimental camera streaming backend is not bundled.
 
-源码与第三方说明：https://github.com/Songmanual/MijiaDeck 。基于 MiHome-Windows 改进，遵循 GPL-3.0-or-later。
+源码与第三方说明：https://github.com/ShengTong1/MiHomeHub 。基于 MiHome-Windows 改进，遵循 GPL-3.0-or-later。

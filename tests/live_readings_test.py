@@ -75,7 +75,7 @@ def test_alias_and_shared_address_fan_out():
 
 
 def test_disk_snapshot_never_restores_live_values():
-    with TemporaryDirectory() as root, patch.dict("os.environ", {"MIJIADECK_DATA_DIR": root}):
+    with TemporaryDirectory() as root, patch.dict("os.environ", {"MIHOMEHUB_DATA_DIR": root}):
         check_snapshot()
 
 

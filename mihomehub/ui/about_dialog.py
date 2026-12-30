@@ -12,9 +12,8 @@ import qtawesome as qta
 from mihomehub import APP_NAME, UPDATE_REPOSITORY, __version__
 from mihomehub.ui.overlay_dialog import OverlayDialog
 from mihomehub.ui.si_theme import SiColors
-from mihomehub.ui.toast import Toast
 
-GITHUB_URL = f"https://github.com/{UPDATE_REPOSITORY}" if UPDATE_REPOSITORY else ""
+GITHUB_URL = f"https://github.com/{UPDATE_REPOSITORY}"
 UPSTREAM_URL = "https://github.com/huanyuejue/MiHome-Windows"
 MIJIA_API_URL = "https://github.com/Do1e/mijia-api"
 
@@ -32,7 +31,7 @@ class AboutDialog(OverlayDialog):
         self.setWindowTitle("关于")
 
         panel = self._panel
-        panel.setFixedSize(440, 410)
+        panel.setFixedSize(440, 438)
 
         # 右上角关闭叉：关于页此前没有任何关闭入口，只能靠点遮罩，
         # 用户容易误以为“打不开也关不掉”。
@@ -60,15 +59,14 @@ class AboutDialog(OverlayDialog):
 
         # ---- 功能简介 ----
         self._intro_label = QLabel(
-            "米家设备的 Windows 桌面控制端：扫码登录米家账号后，"
-            "在本地窗口中查看与控制家里全部米家设备——设备卡片快速开关、"
-            "详情工作台、系统托盘快捷控制、语音控制与深浅色主题。")
+            "在 Windows 上查看米家设备与房间，使用托盘和桌面挂件快捷控制。"
+            "定时任务由本机调度，文字指令通过在线小爱音箱交给小米云处理。")
         self._intro_label.setWordWrap(True)
         lay.addWidget(self._intro_label)
-        lay.addSpacing(16)
+        lay.addSpacing(2)
 
         # ---- 上游依赖：mijiaAPI ----
-        self._dep_title_label = QLabel("开源致谢")
+        self._dep_title_label = QLabel("版权与开源致谢")
         dep_title_font = QFont("Microsoft YaHei UI", 10, QFont.Weight.DemiBold)
         self._dep_title_label.setFont(dep_title_font)
         self._dep_title_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -87,19 +85,9 @@ class AboutDialog(OverlayDialog):
         # ---- 底部：检测更新 + GitHub 入口（上下堆叠）----
         btn_col = QVBoxLayout()
         btn_col.setSpacing(10)
-        self._update_btn = QPushButton(" 检测更新")
-        self._update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._update_btn.setIcon(qta.icon("mdi.update", color=SiColors.TEXT_PRIMARY))
-        self._update_btn.setIconSize(QSize(20, 20))
-        self._update_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-        self._update_btn.hide()  # ?????????????? _check_update
-        self._checking = False
-        btn_col.addWidget(self._update_btn, alignment=Qt.AlignHCenter)
-
-        self._github_btn = QPushButton(" GitHub 仓库")
-        self._github_btn.setEnabled(bool(GITHUB_URL))
-        if not GITHUB_URL:
-            self._github_btn.setText(" GitHub 仓库（待发布）")
+        # 暂不提供手动更新入口，更新来源与仓库按钮共用 UPDATE_REPOSITORY。
+        self._github_btn = QPushButton(f" {UPDATE_REPOSITORY}")
+        self._github_btn.setToolTip(GITHUB_URL)
         self._github_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._github_btn.setIcon(qta.icon("mdi.github", color=SiColors.TEXT_PRIMARY))
         self._github_btn.setIconSize(QSize(20, 20))
@@ -116,44 +104,6 @@ class AboutDialog(OverlayDialog):
 
         self._apply_styles()
 
-    def _check_update(self) -> None:
-        # 请求在途时忽略重复点击，避免叠发多个网络请求
-        if self._checking:
-            return
-        self._checking = True
-        self._update_btn.setEnabled(False)
-        self._update_btn.setText(" 检查中…")
-        icon_color = SiColors.TEXT_SECONDARY
-
-        def _restore() -> None:
-            self._checking = False
-            if self._update_btn is not None:
-                self._update_btn.setEnabled(True)
-                self._update_btn.setText(" 检测更新")
-                self._update_btn.setIcon(
-                    qta.icon("mdi.update", color=SiColors.TEXT_PRIMARY))
-
-        def _finish(info, error) -> None:
-            checker.deleteLater()
-            _restore()
-            if error is not None:
-                Toast.info(self, f"检查更新失败：{error}", 4000)
-                return
-            from mihomehub import __version__
-            from mihomehub.core.update_checker import is_newer
-            if info is None or not is_newer(info.tag, __version__):
-                Toast.info(self, "当前已是最新版本", 2500)
-                return
-            from mihomehub.ui.update_flow import prompt_new_version
-            prompt_new_version(self, info)
-
-        from mihomehub.core.update_checker import UpdateChecker
-        checker = UpdateChecker(self)
-        checker.check_finished.connect(_finish)
-        # 检查中文案用次要色弱化，配合禁用态传达「进行中」
-        self._update_btn.setIcon(qta.icon("mdi.update", color=icon_color))
-        checker.check()
-
     def _apply_styles(self) -> None:
         """主题相关内联样式：构造与 retheme 共用。"""
         self._title_label.setStyleSheet(
@@ -166,9 +116,11 @@ class AboutDialog(OverlayDialog):
             f"color: {SiColors.TEXT_PRIMARY}; background: transparent;")
         link = f'style="color: {SiColors.TEXT_PRIMARY}; text-decoration: underline"'
         self._dep_label.setText(
-            f'本项目基于 <a {link} href="{UPSTREAM_URL}">MiHome-Windows</a> 改进，'
-            f'通过 <a {link} href="{MIJIA_API_URL}">mijiaAPI</a> 连接米家设备。'
-            "文字指令交给在线小爱音箱执行，定时任务由本机调度。")
+            f'© 2026 ShengTong1 · <a {link} href="{GITHUB_URL}/blob/main/LICENSE">GPL-3.0-or-later</a><br>'
+            f'基于 <a {link} href="{UPSTREAM_URL}">huanyuejue/MiHome-Windows</a> 二次开发<br>'
+            '© 2026 MiHome-Windows contributors<br>'
+            f'设备接口 <a {link} href="{MIJIA_API_URL}">Do1e/mijiaAPI</a> · '
+            f'<a {link} href="{GITHUB_URL}/blob/main/THIRD_PARTY_NOTICES.md">第三方声明</a>')
         self._dep_label.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 10pt;")
         btn_style = (
@@ -176,9 +128,6 @@ class AboutDialog(OverlayDialog):
             f" border-radius: 8px; padding: 8px 18px; color: {SiColors.TEXT_PRIMARY}; }}"
             f"QPushButton:hover {{ background: {SiColors.BTN_HOVER}; }}"
             f"QPushButton:disabled {{ color: {SiColors.TEXT_FAINT}; }}")
-        self._update_btn.setStyleSheet(btn_style)
-        self._update_btn.setIcon(
-            qta.icon("mdi.update", color=SiColors.TEXT_PRIMARY))
         self._github_btn.setStyleSheet(btn_style)
         self._github_btn.setIcon(qta.icon("mdi.github", color=SiColors.TEXT_PRIMARY))
         self._close_btn_bottom.setStyleSheet(btn_style)

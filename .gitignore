@@ -72,3 +72,33 @@ board.json
 device_names.json
 
 schedules.json
+
+# 本地界面探针、截图与审计记录
+/_*
+_session_evidence/
+tests/_probe*.py
+tests/_*.png
+tools/*.png
+tools/*.bmp
+docs/screenshots/
+dump_ui.txt
+tip_*.txt
+nuitka-crash-report.xml
+*.dmp
+*.crash
+board-layout.json
+product_names.json
+*.json.bak
+.env
+.env.*
+*.pem
+*.key
+cookies*.txt
+cookies*.json
+token*.json
+/验收报告.md
+/docs/*审计报告.md
+/docs/*审查报告.md
+/docs/brooks_audit_*.md
+/tools/SELF_CHECK_*.md
+/tools/probe_*.py

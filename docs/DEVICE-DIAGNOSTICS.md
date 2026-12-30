@@ -24,7 +24,7 @@
 
 ## 维护者如何解读
 
-`schema: mijiadeck-device-diagnostic/1` 是结构版本；报告使用 Markdown 包裹 JSON，可直接贴到 Issue。
+`schema: mihomehub-device-diagnostic/1` 是结构版本；报告使用 Markdown 包裹 JSON，可直接贴到 Issue。
 
 能力定义与实测结果分开：`capabilities.declared_only` 始终为 true。存在 `notify` 或事件定义，仅表明设备声明了这项能力，不代表程序已订阅、收到事件或具备可用的历史记录接口。型号相同、固件不同也可能有差异，不应只凭元数据宣称完全兼容。
 

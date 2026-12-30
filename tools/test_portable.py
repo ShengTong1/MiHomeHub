@@ -40,7 +40,7 @@ def main():
                    LOCALAPPDATA=str(user / 'Local'), APPDATA=str(user / 'Roaming'),
                    SYSTEMROOT=system_root, WINDIR=system_root,
                    PATH=system_root + r'\System32', QT_QPA_PLATFORM='offscreen')
-        for key in ['PYTHONHOME', 'PYTHONPATH', 'QT_PLUGIN_PATH', 'QML2_IMPORT_PATH']:
+        for key in ['MIHOMEHUB_DATA_DIR', 'MIJIADECK_DATA_DIR', 'PYTHONHOME', 'PYTHONPATH', 'QT_PLUGIN_PATH', 'QML2_IMPORT_PATH']:
             env.pop(key, None)
         report = ROOT / 'build/packaged-check.json'
         process = subprocess.run([str(folder / 'MiHomeHub/MiHomeHub.exe'),

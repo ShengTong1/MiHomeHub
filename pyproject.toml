@@ -9,7 +9,7 @@ description = "MiHomeHub — 米家设备的 Windows 桌面控制端"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
-authors = [{ name = "MiHome-Windows contributors" }]
+authors = [{ name = "ShengTong1" }, { name = "MiHome-Windows contributors" }]
 dependencies = [
     # 上游 5.x 起设备规格改从 miot-spec.org 官方源按 spec_type 获取，
     # 适配层已同步改造；仍锁大版本，升级前必须人工验证

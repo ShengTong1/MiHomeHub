@@ -6,7 +6,7 @@ import tempfile
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # 脚本式回归同样不能碰真实运行数据（假设备会写进 board.json / 缓存）
-os.environ.setdefault("MIJIADECK_DATA_DIR", tempfile.mkdtemp(prefix="mijiadeck-theme-"))
+os.environ.setdefault("MIHOMEHUB_DATA_DIR", tempfile.mkdtemp(prefix="mihomehub-theme-"))
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog

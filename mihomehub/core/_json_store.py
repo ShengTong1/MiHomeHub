@@ -18,7 +18,8 @@ from pathlib import Path
 _APP_DIR_NAME = "MiHomeHub"
 _LEGACY_APP_DIR_NAMES = ("MijiaDeck", "MiHome-Windows")
 # 旧版写在 exe 同目录的全部数据文件，发现即迁移
-_KNOWN_FILES = ("settings.json", "tray.json", "workbench.json", "devices_cache.json", "account_profiles.json", "schedules.json")
+_KNOWN_FILES = ("settings.json", "tray.json", "workbench.json", "devices_cache.json", "account_profiles.json",
+                "schedules.json", "board.json", "board-layout.json", "device_names.json")
 _migrated = False
 
 
@@ -28,8 +29,7 @@ def data_dir() -> Path:
     # 便携/测试用：显式指定数据目录，优先级高于打包判定。
     # 测试与截图脚本必须设它，否则会写进仓库根目录，把假设备混进
     # 用户真实的 board.json / devices_cache.json。
-    override = os.environ.get("MIJIADECK_DATA_DIR")
-    override = override or os.environ.get("MIHOMEHUB_DATA_DIR")
+    override = os.environ.get("MIHOMEHUB_DATA_DIR") or os.environ.get("MIJIADECK_DATA_DIR")
     if override:
         return Path(override)
     if is_packaged():

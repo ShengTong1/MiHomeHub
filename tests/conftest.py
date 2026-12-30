@@ -17,6 +17,6 @@ import tempfile
 collect_ignore = ["theme_test.py"]
 
 # 必须在任何 mihomehub.* 导入之前设置：_json_store.data_dir() 每次都读环境变量
-_TEST_DATA_DIR = tempfile.mkdtemp(prefix="mijiadeck-test-")
-os.environ.setdefault("MIJIADECK_DATA_DIR", _TEST_DATA_DIR)
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix="mihomehub-test-")
+os.environ["MIHOMEHUB_DATA_DIR"] = _TEST_DATA_DIR
 atexit.register(lambda: shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True))

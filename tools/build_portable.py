@@ -14,7 +14,7 @@ from xml.dom import minidom
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from mihomehub import __version__
+from mihomehub import UPDATE_REPOSITORY, __version__
 
 
 def enable_java_utf8_paths(executable):
@@ -113,7 +113,8 @@ def main():
         + ('本包包含实验性摄像头组件和独立 Java 运行时，无需另装 Java。\n'
            '仅支持兼容摄像头；上游 micam 分发许可尚未明确，详见 THIRD_PARTY_NOTICES.md。\n'
            if with_camera else '本包未附带实验性摄像头传输组件，无法直接播放摄像头视频。\n') +
-        '项目与源码：https://github.com/Songmanual/MijiaDeck\n', encoding='utf-8-sig')
+        (ROOT / '使用说明.txt').read_text(encoding='utf-8') +
+        f'项目与源码：https://github.com/{UPDATE_REPOSITORY}\n', encoding='utf-8-sig')
     # Preserve installed license texts and versions for bundled dependencies.
     versions = {}
     for dist in importlib.metadata.distributions():
@@ -155,22 +156,23 @@ def main():
                 target.write_text('\n\n'.join(notices), encoding='utf-8')
             break
     (bundle / 'build-info.json').write_text(json.dumps({
-        'version': __version__, 'python': sys.version.split()[0],
+        'repository': UPDATE_REPOSITORY, 'version': __version__, 'python': sys.version.split()[0],
         'packager': 'PyInstaller ' + PyInstaller.__version__, 'dependencies': versions,
         'camera_backend_included': with_camera,
         'camera_source_commit': '2cc9d9e7607014d1d05c17bc5676544fbb0d5d24' if with_camera else None,
         'camera_local_patch': 'gop-bootstrap-v1' if with_camera else None,
         'camera_upstream_license': 'not confirmed' if with_camera else None,
-        'source_commit': (os.environ.get('MIHOMEHUB_SOURCE_COMMIT') or os.environ.get('MIJIADECK_SOURCE_COMMIT')) or subprocess.check_output(
+        'source_commit': os.environ.get('MIHOMEHUB_SOURCE_COMMIT') or subprocess.check_output(
             ['git', '-c', 'safe.directory=' + ROOT.as_posix(), 'rev-parse', 'HEAD'],
             cwd=ROOT, text=True).strip(),
     }, ensure_ascii=False, indent=2), encoding='utf-8')
     forbidden = {'auth.json', 'settings.json', 'tray.json', 'workbench.json',
-                 'devices_cache.json', 'account_profiles.json', 'device_icons.json'}
+                 'devices_cache.json', 'account_profiles.json', 'device_icons.json',
+                 'board.json', 'board-layout.json', 'device_names.json', 'product_names.json', 'schedules.json'}
     for path in bundle.rglob('*'):
         allowed_relay = with_camera and (path == camera_target / 'camera-relay.jar' or
                                          path.is_relative_to(camera_target / 'runtime'))
-        if path.is_file() and (path.name in forbidden or (path.suffix == '.jar' and not allowed_relay)):
+        if path.is_file() and (path.name.lower() in forbidden or (path.suffix == '.jar' and not allowed_relay)):
             raise RuntimeError('Unexpected private or camera backend file: ' + str(path.relative_to(bundle)))
     archive = output / f'MiHomeHub-v{__version__}-windows-x64.zip'
     with ZipFile(archive, 'w', ZIP_DEFLATED, compresslevel=6) as package:

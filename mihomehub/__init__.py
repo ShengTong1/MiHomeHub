@@ -7,9 +7,7 @@
 
 __version__ = "1.1.2"
 APP_NAME = "MiHomeHub"
-# Set to this project's public owner/repository before its first release.
-# Empty during local development: never advertise the upstream project's builds.
-UPDATE_REPOSITORY = "Songmanual/MijiaDeck"
+UPDATE_REPOSITORY = "ShengTong1/MiHomeHub"
 
 import sys
 from pathlib import Path

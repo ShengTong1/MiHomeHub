@@ -27,6 +27,9 @@ class DemoJobs:
     def submit(self, *args, **kwargs):
         pass  # Never execute a cloud job or read an account credential.
 
+    def on_worker_stop(self, cleanup):
+        pass
+
     def shutdown(self):
         pass
 

@@ -97,7 +97,7 @@ class LocalNetwork(QObject):
 def main():
     import run
     from mihomehub.core import settings_store, tray_store, account_store
-    with TemporaryDirectory(prefix='MijiaDeck-light-test-') as folder, ExitStack() as stack:
+    with TemporaryDirectory(prefix='MiHomeHub-light-test-') as folder, ExitStack() as stack:
         stack.enter_context(patch('mihomehub.core._json_store.data_dir', return_value=Path(folder)))
         stack.enter_context(patch('mihomehub.core._json_store.data_file', side_effect=lambda n: Path(folder) / n))
         stack.enter_context(patch('mihomehub.ui.main_window.MijiaService', VirtualLightService))

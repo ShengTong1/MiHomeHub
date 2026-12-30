@@ -39,9 +39,10 @@ class BrandingTest(unittest.TestCase):
             (old / 'settings.json').write_text('{"theme":"dark"}', encoding='utf-8')
             (old / 'tray.json').write_text('{"source":"legacy"}', encoding='utf-8')
             (target / 'tray.json').write_text('{"source":"new"}', encoding='utf-8')
+            (old / 'board.json').write_text('{"enabled":true}', encoding='utf-8')
             (bundle / 'workbench.json').write_text('{"position":8}', encoding='utf-8')
             with patch.dict(os.environ, {'LOCALAPPDATA': temp}), \
-                 patch.dict(os.environ, {'MIJIADECK_DATA_DIR': ''}), \
+                 patch.dict(os.environ, {'MIHOMEHUB_DATA_DIR': '', 'MIJIADECK_DATA_DIR': ''}), \
                  patch('mihomehub.is_packaged', return_value=True), \
                  patch.object(_json_store, '_migrated', False), \
                  patch('sys.argv', [str(bundle / 'MiHomeHub.exe')]), \
@@ -51,13 +52,46 @@ class BrandingTest(unittest.TestCase):
                 self.assertEqual(_json_store.read_json(target / 'tray.json', {}), {'source': 'new'})
                 self.assertEqual(_json_store.read_json(target / 'workbench.json', {}), {'position': 8})
                 self.assertTrue((old / 'settings.json').exists())
+                self.assertTrue(_json_store.read_json(target / 'board.json', {})['enabled'])
 
     def test_source_mode_retains_existing_local_settings_location(self):
         # conftest 给整个测试进程设了临时数据目录，这条断言要的是「没有覆盖时」
-        with patch.dict(os.environ, {'MIJIADECK_DATA_DIR': ''}), \
+        with patch.dict(os.environ, {'MIHOMEHUB_DATA_DIR': '', 'MIJIADECK_DATA_DIR': ''}), \
              patch('mihomehub.is_packaged', return_value=False):
             self.assertEqual(_json_store.data_dir(), Path(_json_store.__file__).resolve().parents[2])
 
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_about_links_and_update_source():
+    from PySide6.QtCore import QUrl
+    from PySide6.QtWidgets import QPushButton
+    from mihomehub import __version__
+    from mihomehub.core.update_checker import LATEST_API, RELEASES_PAGE
+    from mihomehub.ui.about_dialog import AboutDialog, QDesktopServices
+
+    app = QApplication.instance() or QApplication([])
+    repo = "https://github.com/ShengTong1/MiHomeHub"
+    assert RELEASES_PAGE == repo + "/releases/latest"
+    assert LATEST_API == "https://api.github.com/repos/ShengTong1/MiHomeHub/releases/latest"
+    dlg = AboutDialog()
+    try:
+        assert __version__ in dlg._version_label.text()
+        assert "huanyuejue/MiHome-Windows" in dlg._dep_label.text()
+        assert "GPL-3.0-or-later" in dlg._dep_label.text()
+        assert dlg._dep_label.openExternalLinks()
+        assert not any("更新" in b.text() for b in dlg.findChildren(QPushButton))
+        with patch.object(QDesktopServices, "openUrl") as launch:
+            dlg._github_btn.click()
+            launch.assert_called_once_with(QUrl(repo))
+    finally:
+        dlg.deleteLater()
+        app.processEvents()
+
+
+def test_current_data_override_takes_precedence_over_legacy(monkeypatch, tmp_path):
+    monkeypatch.setenv("MIJIADECK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MIHOMEHUB_DATA_DIR", str(tmp_path))
+    assert _json_store.data_dir() == tmp_path

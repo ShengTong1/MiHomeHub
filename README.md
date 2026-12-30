@@ -1,198 +1,78 @@
-<p align="center"><img src="mihomehub/ui/icon.png" width="88" alt="MiHomeHub logo"></p>
+# MiHomeHub · Windows 米家桌面客户端
 
-# MiHomeHub · 米家 / 小米智能设备 Windows 桌面控制台
+[项目源码](https://github.com/ShengTong1/MiHomeHub) · [English guide](docs/en/README.md) · [兼容性](docs/COMPATIBILITY.md) · [设备诊断](docs/DEVICE-DIAGNOSTICS.md)
 
-**让米家智能设备，在 Windows 上更方便地查看、管理和控制。**
+MiHomeHub v1.1.2 面向 Windows 10 1903+ 和 Windows 11 x64。用米家 APP 扫码登录，就能按家庭、房间查看设备和在线状态，把常用控制放在托盘或桌面。项目由 ShengTong1 维护，基于 [huanyuejue/MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows) 二次开发，与小米、米家官方无隶属关系。
 
-[项目介绍与下载](https://songmanual.github.io/MijiaDeck/) · [English website](https://songmanual.github.io/MijiaDeck/en/) · [最新版程序包](https://github.com/Songmanual/MijiaDeck/releases/latest) · [兼容性记录](docs/COMPATIBILITY.md)
+![使用虚构设备的主界面](docs/images/main-light.png)
 
-MiHomeHub 是开源免费的第三方米家 Windows 桌面客户端。可以在电脑上开关设备、查看温湿度、远程看摄像头，也可以直接输入中文指令。
+## 快速开始
 
-**摄像头远程查看 · 托盘快捷控制 · 语音控制**
+已有便携包时，先用 PowerShell 的 `Get-FileHash .\MiHomeHub-v1.1.2-windows-x64.zip` 对照随包的 `.zip.sha256`，再完整解压，运行 `MiHomeHub\MiHomeHub.exe`。保留同级 `_internal`。升级前先从托盘退出旧程序，再解压到新目录。仓库的 Source code 需要 Python 环境，若 [Releases](https://github.com/ShengTong1/MiHomeHub/releases) 暂无程序包，可按下文从源码启动。
 
-摄像头预览支持兼容设备的实时画面和鼠标拖动云台，不要求电脑与摄像头处于同一个局域网。点击主窗口右下角的键盘按钮，或在托盘快捷窗口底部输入“关闭显示器挂灯”，按回车执行。
+| 入口 | 操作与限制 |
+| --- | --- |
+| 主窗口 | 选择家庭和房间，查看在线状态、温湿度等读数。打开设备详情工作台，按型号控制电源、分路、亮度、色温或颜色。可执行已有手动场景。 |
+| 系统托盘 | 单击打开快捷面板，右键打开菜单。用「编辑卡片」添加、移除和排序，支持单列、双列和位置记忆。无可用快捷操作或读数的设备可能只在主窗口展示。 |
+| 桌面挂件 | 创建多个面板，按房间组织卡片。可调整圆角、透明度、密度和显示字段。 |
+| 定时任务 | 新建任务并选择设备、开关动作、时间与重复周期。行内开关可启停，右键或「⋯」可编辑和删除。上下键定位、回车编辑，当前行不高亮。 |
+| 设置 | 「主题界面」可调主题色、底色、卡片密度和界面缩放，缩放重启生效。「应用功能」管理托盘、启动偏好、语音控制及默认音箱。开机启动仅支持打包版。 |
+| 账号与诊断 | 可切换账号或退出登录。设备诊断报告可复制，提交 [Issue](https://github.com/ShengTong1/MiHomeHub/issues) 前请复核并遮盖私人信息。 |
+| 摄像头 | 兼容型号可用可选中继实验性预览，画质、静音、全屏和云台能力取决于设备、固件、网络与权限。 |
 
-**A free, open-source Windows desktop client for Xiaomi Mi Home (Mijia).** Control devices, preview compatible cameras remotely and type Chinese commands in the main window or tray. Commands go to the selected online XiaoAI speaker. One switch in Settings controls both text inputs.
+**定时由本机执行。** 支持一次、每天、周一至周五或自定义星期。保持程序运行、电脑唤醒、账号在线且网络可用。错过指定分钟不会补发。云端自动化仍在米家 APP 管理，请勿把本机定时用于安全关键操作。
 
-基于 [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows) 改进，延续 GPL-3.0-or-later 许可证并保留上游署名。MiHomeHub 与小米、米家官方没有隶属关系。
+## 语音控制
 
-## 常见问题 / FAQ
+1. 确认当前账号有在线小爱音箱。在「设置 → 应用功能」打开「语音控制悬浮按钮」，同时显示主窗口悬浮球与托盘输入栏。
+2. 在「默认音箱」选择首选音箱。自动模式或首选离线时使用第一台在线音箱，没有在线音箱时禁用输入。多房间用户请在发送前确认实际音箱。
+3. 点击悬浮球或托盘输入栏，输入明确的房间、设备和动作，按回车发送。关闭总开关会同时隐藏两个入口。
 
-### Windows 怎么控制米家设备，需要安卓模拟器吗？
+程序通过实体音箱的 `execute-text-directive` 下发文字，由小米云理解并可能执行真实动作。电脑不会注册为小爱音箱。云端可能误解同名设备，发送成功也不保证设备已执行，请核对实际状态。不要输入密码等隐私信息。自动化测试只模拟音箱，不发送真实指令。
 
-不需要。MiHomeHub 是开源免费的第三方米家电脑版，下载 Windows x64 免安装 ZIP，完整解压后运行 `MiHomeHub.exe`，再用米家 APP 扫码登录即可。设备操作按型号和已适配能力提供。
+当前已移除本地规则助手模式、独立明暗选项、单排最多设备卡片数、设备图标大小、毛玻璃及隐藏无可控制设备开关。「检测新版本」入口暂时屏蔽，请手动查看本仓库。
 
-### 电脑怎么看小米摄像头，可以在外网查看吗？
+## 本地数据与隐私
 
-对兼容型号，点击摄像头卡片或播放按钮打开独立实时预览窗口。支持远程中继，不要求电脑和摄像头在同一个局域网；摄像头需在线，网络须允许传输。可切换画质、静音、全屏，支持云台的型号可拖动画面调整角度。摄像头为实验性功能，不保证所有型号。
+便携版配置位于 `%LOCALAPPDATA%\MiHomeHub`，源码模式默认在仓库根目录，可用 `MIHOMEHUB_DATA_DIR` 单独指定。登录凭据默认位于 `%USERPROFILE%\.config\mijia-api`。删除程序目录不会自动清除登录信息。不要公开凭据、二维码、设备缓存、定时文件、账号配置、签名地址或真实摄像头画面。设备控制依赖小米服务，网络或接口变更可能导致状态延迟和操作失败。
 
-### 文字指令会发给小爱音箱吗？
+## 从源码运行与测试
 
-会。打开「设置 → 应用功能 → 语音控制悬浮按钮」后，主窗口和托盘都可输入文字，回车后原文会发给所选的小爱音箱，音箱可能出声回复。应用不采集麦克风。关闭开关会同时隐藏两个入口和默认音箱选项，设置即时保存。
-
-「默认音箱」按名称和房间选择，按账号记忆。首选离线时临时使用第一台在线音箱，没有在线音箱时暂停输入。旧版关闭音箱转发的用户需重新开启语音控制。
-
-「显示系统托盘图标」控制图标与快捷面板。开启后关闭主窗口会收至托盘，关闭后退出应用。开机自启动仅在 Windows 打包版可用。
-
-### 电脑上可以定时开关设备吗？
-
-每行右侧开关可即时启停任务，右键或点击「⋯」可编辑、删除。打开主窗口右上角菜单中的“定时任务”，选择设备、开关动作、时间和重复方式。支持仅一次、每天、工作日（周一到周五）和自定义星期。新建时若指定分钟已经开始，将从下一个符合条件的日期执行。
-
-任务按电脑本地时间运行，请保持电脑唤醒、应用运行、账号登录且网络可用。最小化到托盘后仍可执行。错过指定分钟不会补发。定时记录按账号保存，不能同步到手机或网关。已发布版本的功能请以对应版本说明为准。
-
-### 是小米官方米家 Windows 客户端吗？所有设备都支持吗？
-
-不是官方客户端，也不保证所有设备。MiHomeHub 聚焦 Windows 上的日常查看与控制；高级设置、云端定时和自动化请继续使用米家 APP。设备型号、固件和账号权限会影响可用性；[兼容性记录](docs/COMPATIBILITY.md) 区分实机反馈、接口识别和模拟测试。
-
-### 有英文版或 macOS 版吗？
-
-网站提供[完整英文介绍](https://songmanual.github.io/MijiaDeck/en/)，程序界面目前主要为中文。macOS 版在计划中，尚无发布包。当前 Windows 包面向 Windows 10 1903+ / Windows 11 x64，不支持 Win7 / Win8。
-
-**English:** MiHomeHub is an unofficial Xiaomi Mi Home Windows desktop app, with no Android emulator required. It offers supported device controls, experimental remote camera previews and Chinese text commands via XiaoAI from the system tray. Compatibility depends on the model, firmware and account permissions. The app UI is currently primarily Chinese; a macOS build is not available yet. See the [English website](https://songmanual.github.io/MijiaDeck/en/) and [compatibility records](docs/COMPATIBILITY.md).
-
-## 界面预览 / Screenshots
-
-以下截图使用实际界面和**虚构示例数据**渲染，不包含真实账号、家庭或摄像头画面。设备种类仅为界面演示，不代表全部型号均已适配。
-
-### 主界面 / Main window
-
-![MiHomeHub 米家 Windows 桌面客户端浅色模式：设备卡片、房间分类和语音控制](docs/images/main-light.png)
-
-### 托盘快捷控制 / System tray quick controls
-
-<p><img src="docs/images/tray-light.png" width="310" alt="米家托盘快捷控制"></p>
-
-### 摄像头独立窗口 / Remote camera preview
-
-实际摄像头窗口界面，展示静音、画质切换、全屏与拖动云台提示。**客厅画面为 AI 生成的虚构示意图，不是真实设备录像，也不作为型号兼容性证明。**
-
-![MiHomeHub 米家摄像头 Windows 远程预览窗口：鼠标拖动云台、画质切换和全屏，画面为 AI 生成示意](docs/images/camera-light.jpg)
-
-### 外观设置 / Appearance settings
-
-支持浅色、深色与跟随系统，提供四种主题色、自定义色值和界面缩放。深色效果在设置截图中展示。
-
-![MiHomeHub 米家 Windows 客户端外观设置：深色模式、主题色和界面缩放](docs/images/settings-dark.jpg)
-
-## 为什么做 MiHomeHub
-
-坐在电脑前时，开关设备、查看房间状态等操作，也应该能直接在桌面完成。
-
-- **桌面设备卡片**：按家庭和房间查看设备，区分在线状态和开关状态；支持的温湿度设备直接显示读数。
-- **按设备类型提供快捷操作**：灯和插座直接开关，多路面板展示各路状态，摄像头一键预览；托盘添加清单按可用操作和读数筛选。
-- **灯光小控制窗**：兼容的智能灯支持亮度、色温和颜色调节，仅显示设备实际支持的控件。高级设置与自动化请在米家 APP 中完成。
-- **房间导航**：横向滚动和拖动浏览房间；右侧列表可直接跳转，并显示对应设备数量。
-- **托盘快捷操作**：把常用设备放进托盘，不必每次打开主窗口；支持单列、双列和排序。
-- **可移动的托盘悬浮窗**：拖动顶部空白区调整位置，重启后记忆；托盘右键可还原窗口位置。
-- **语音控制**可从主窗口或托盘向在线小爱音箱发送文字。
-- **远程摄像头预览（实验性）**：在电脑上查看兼容米家摄像头的实时画面，拖动画面调整云台角度；支持画质切换、静音和全屏。v1.0.1 完整版随包提供传输组件和独立 Java 运行时，适配与来源说明见下文。
-- **适应日常使用的界面**：浅色、深色、跟随系统；四种主题色和自定义 HEX 色值；支持高 DPI 和界面缩放调整。
-- **清晰的状态反馈**：底栏显示当前版本；刷新设备时暂时切换为获取状态；支持退出登录。
-
-摄像头预览为实验性功能，不同设备实际可用功能取决于其型号、米家接口和固件。本项目提供常用桌面操作，不承诺与官方 APP 的全部功能一致。
-
-## 支持系统 / System requirements
-
-| 项目 | 说明 |
-|---|---|
-| 目标系统 | Windows 10 1903 及以上、Windows 11，64 位 x64 |
-| Win7 / Win8 | 不支持当前版本 |
-| ARM Windows | 暂不提供原生 ARM64 发布包 |
-| 高 DPI | 跟随 Windows 缩放，并可在设置中额外调整 |
-| 网络 | 登录、设备控制及相关云端功能需要联网 |
-| 源码环境 | Python >= 3.10；当前开发环境为 Python 3.12 / PySide6 6.8.3 |
-
-系统范围依据当前 Qt 6.8 的平台要求确定；Windows 11 的完整实机回归尚待补充，不代表所有设备型号均已经过测试。
-
-## 下载和使用 / Download & use
-
-**v1.1.2**提供 **Windows x64 绿色免安装 ZIP**，包含实验性摄像头组件。[前往 Releases 下载](https://github.com/Songmanual/MijiaDeck/releases)。请选择 `MiHomeHub-v1.1.2-windows-x64.zip`；GitHub 自动提供的 `Source code` 是源码，不是可直接运行的软件。此前的 v1.0.0 不含摄像头传输组件。
-
-### 设备兼容性反馈
-
-遇到摄像头无法播放、设备控制异常，或希望支持新的设备功能时，可从主界面右上角菜单打开“设备诊断报告”，选择对应设备并复制报告到 [GitHub Issues](https://github.com/Songmanual/MijiaDeck/issues)。摄像头和灯光控制页也提供入口。请同时补充期望功能、操作步骤、实际现象和米家 APP 中是否正常。
-
-报告包含型号、可获得的固件版本、设备声明的属性／动作／事件，以及本次摄像头连接中实际观察到的阶段和错误信息；不会上传账号凭证、密钥、设备名称、家庭房间或画面。能力定义与实机验证分开记录，用于逐步排查问题、完善不同型号和使用场景的支持。[诊断报告说明](docs/DEVICE-DIAGNOSTICS.md)
-
-1. 下载并解压完整压缩包。
-2. 运行目录中的 `MiHomeHub.exe`，无需安装 Python。
-3. 使用米家 APP 扫码登录。
-4. 在设置和托盘“编辑卡片”中选择自己的常用设备。
-
-不要只复制 EXE：旁边的 `_internal` 文件夹包含运行所需的 Qt、Python 和资源。便携包已通过本机隔离用户目录、移除 Python 开发路径、中文空格路径解压后的离线检查；这不等同于全新 Windows 虚拟机验证。Win11 完整实机回归、首次扫码登录与真实设备操作仍需要用户反馈。
-
-### “绿色版”和“完全便携”的区别
-
-这里的绿色版指**免安装、不需要管理员权限即可正常启动**。配置和登录凭据保存在当前 Windows 用户目录，移动整个程序目录不会自动把账号带到另一台电脑。
-
-- 应用配置与缓存：`%LOCALAPPDATA%\MiHomeHub\`
-- 登录凭据：`~/.config/mijia-api/auth.json`
-- 源码运行时的配置：项目根目录
-
-首次运行打包版会从旧版 `MiHome-Windows` 数据目录或旧 EXE 同目录复制已有配置；不删除旧文件、不覆盖 MiHomeHub 已有配置。开机自启动是可选设置，仅打包版提供。
-
-请勿上传 `auth.json`、设备缓存、`settings.json`、`tray.json`、`workbench.json`、`account_profiles.json` 等个人数据文件。
-
-### 覆盖升级
-
-先从托盘菜单退出旧程序，再将新 ZIP 的**全部内容**解压覆盖到原程序文件夹，保留 `_internal` 运行组件；不要只替换 EXE。设置、托盘项目和登录信息位于用户目录，不随程序文件覆盖而删除。也可以解压到新文件夹测试，两种方式都会沿用这台电脑已有的用户数据。
-
-## 摄像头预览 / Experimental camera preview
-
-**坐在电脑前，也能远程看看家里的情况。** 对于兼容型号，可从设备卡片打开独立预览窗口，通过公网中继查看实时画面，不要求电脑与摄像头处于同一个局域网。v1.0.1 完整版已携带所需组件，无需另装 Java。使用方式类似米家 APP 中的实时查看；这是第三方实验实现，并不具备官方 APP 的全部摄像头功能。
-
-- **实时查看与云台控制**：在视频区域按住鼠标拖动，调整兼容云台摄像头的上下、左右角度。
-- **独立预览窗口**：支持画质切换、静音和全屏；默认优先流畅画质。
-- **减少重复加载**：调整窗口大小、最小化后还原保持当前连接；关闭预览窗口后释放视频连接。
-- **连接条件**：摄像头需在线，当前网络允许相应的远程传输；首次授权和中继连接可能需要等待。
-
-**Experimental remote camera viewing for compatible Xiaomi Mi Home cameras.** The v1.0.1 full distribution includes the relay and a private Java runtime. View a live stream over an Internet relay, drag the picture to pan/tilt compatible cameras, switch quality and use fullscreen. Resizing or minimizing the preview keeps the session alive. This is a third-party implementation, not full feature parity with the official Mi Home app.
-
-- 当前已测试的型号包括 `chuangmi.camera.029a02`，不承诺所有米家摄像头都支持。
-- 云台没有可靠的“到位”反馈，目前采用单次拖动指令、短暂冷却和后续视频帧解锁。
-- 远程传输基于 [eugeneRover/micam](https://github.com/eugeneRover/micam) 的固定版本。**尚未找到明确的上游分发许可证，相关授权未确认。** 维护者选择随完整版提供编译组件；免费、非商业用途和来源注明不等于获得上游许可，也不会把上游代码自动变为本项目的 GPL 代码。见 [第三方说明](THIRD_PARTY_NOTICES.md)。
-- Git 源码树不包含上游源文件、生成的 JAR 或 Java 运行时；构建脚本从固定源码版本生成组件，完整包保留来源、版本与 Java 的许可文件。
-
-任何演示摄像头画面都应明确标为示意，避免被误认为真实设备录像或型号兼容性证明。
-
-## 从源码运行 / Run from source
-
-进入项目目录后运行 `start.bat`，或手动执行：
+推荐 Python 3.12 x64，安装后可双击 `start.bat` 自动创建虚拟环境，或在仓库根目录运行以下 PowerShell 命令。
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -e .
-.venv\Scripts\python.exe run.py
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e . pytest
+.\.venv\Scripts\python.exe -X utf8 run.py
 ```
 
-首发便携包使用 PyInstaller 目录模式构建，不需要 C 编译器。建议使用 Python 3.12 x64 / PySide6 6.8.3：
+关闭应用后，在独立 PowerShell 会话运行离线回归（397+ 项）。测试使用临时目录和模拟设备。
 
 ```powershell
-.venv\Scripts\python.exe -m pip install pyinstaller==6.16.0 PySide6==6.8.3
-.venv\Scripts\python.exe tools/install_camera_backend.py
-.venv\Scripts\python.exe tools/build_portable.py --with-camera
-.venv\Scripts\python.exe tools/test_portable.py
+$env:QT_QPA_PLATFORM = "offscreen"
+.\.venv\Scripts\python.exe -X utf8 -m pytest -q --tb=short
 ```
 
-产物位于 `dist/portable/`，包含 ZIP 与 SHA256 校验文件。脚本使用资源白名单，不复制个人配置或账号；`--with-camera` 明确加入生成的摄像头 JAR 和独立运行时。依赖版本和源码提交写入包内 `build-info.json`，许可文本、源码地址及共享库替换说明见 [依赖源码说明](docs/DEPENDENCY_SOURCES.md)。更新随包许可文本可执行 `python tools/collect_release_licenses.py`。
+## 构建便携版
 
-另一条构建路线是 `build.ps1`（Nuitka standalone 目录版，需要 VS Build Tools 2022）。
+在含 Git 的 Windows x64 环境中使用 Python 3.12。以下命令生成基础包，无需 Java。
 
-重绘品牌图标：`python tools/generate_brand_icons.py`（额外需要 Pillow）。
+```powershell
+.\.venv\Scripts\python.exe -m pip install PySide6==6.8.3 pyinstaller==6.16.0
+.\.venv\Scripts\python.exe -X utf8 tools/build_portable.py
+.\.venv\Scripts\python.exe -X utf8 tools/test_portable.py
+```
 
-生成示例截图：`python tools/render_demo_screenshots.py`；脚本使用虚构设备、临时配置和禁用网络的任务执行器，不读取真实登录信息。
+可选摄像头中继需要 JDK 21，设置 `JAVA_HOME` 后执行以下命令。上游 [micam](https://github.com/eugeneRover/micam) 再分发授权尚未确认，请仅在本地验证，勿公开分发含中继的二进制包。
 
-## 后续计划 / Roadmap
+```powershell
+.\.venv\Scripts\python.exe -X utf8 tools/install_camera_backend.py --jdk "$env:JAVA_HOME"
+.\.venv\Scripts\python.exe -X utf8 tools/build_portable.py --with-camera
+.\.venv\Scripts\python.exe -X utf8 tools/test_portable.py
+```
 
-- **macOS 客户端**：计划适配窗口、菜单栏快捷控制、设备卡片和相关交互；当前尚未发布 macOS 安装包，具体进度后续公布。
-- 持续改善摄像头连接体验，补充兼容型号和真实设备验证。
+输出位于 `dist/portable/`，包括 `MiHomeHub/`、`MiHomeHub-v1.1.2-windows-x64.zip` 和同名 `.zip.sha256`。构建来源和依赖版本见包内 `build-info.json`。运行 `python tools/build_project_site.py` 可重新生成中英文静态介绍页，不会部署网站。
 
-## 开源致谢 / Credits
+## 许可证与致谢
 
-- [huanyuejue/MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows)：原始桌面客户端基础。
-- [Do1e/mijia-api](https://github.com/Do1e/mijia-api)：米家账号和设备接口。
-- [PySide6-SiliconUI](https://github.com/H1DDENADM1N/PySide6-SiliconUI)：界面组件基础。
-- [eugeneRover/micam](https://github.com/eugeneRover/micam)：实验性摄像头远程传输参考；分发许可待确认。
-- Qt / PySide6、QtAwesome、NumPy 等基础组件。
-
-完整说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。本项目代码遵循 [GPL-3.0-or-later](LICENSE)，第三方代码和组件遵循各自许可证。
+© 2026 ShengTong1。保留 © 2026 MiHome-Windows contributors 原版权和上游署名。代码遵循 [GPL-3.0-or-later](LICENSE)。感谢 [mijiaAPI](https://github.com/Do1e/mijia-api)、[PySide6-SiliconUI](https://github.com/H1DDENADM1N/PySide6-SiliconUI) 及各依赖项目。第三方组件适用各自许可，详见 [第三方声明](THIRD_PARTY_NOTICES.md) 和 [依赖来源](docs/DEPENDENCY_SOURCES.md)。

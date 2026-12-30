@@ -1,3 +1,5 @@
+> 历史版本存档。以下旧程序名和附件名仅供迁移参考，当前功能及安装方式请见 [MiHomeHub](../README.md)。
+
 # MijiaDeck v1.1.0
 
 针对不同设备提供更合适的卡片展示与快捷控制，让 Windows 上的米家日常操作更直接。
@@ -27,4 +29,4 @@
 
 Windows 10 1903+ / Windows 11 x64 portable ZIP. Exit the running app before extracting the complete archive over an older version. Keep the `_internal` directory.
 
-MijiaDeck is an independent, free and open-source project based on [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows), with camera transport based on [micam](https://github.com/eugeneRover/micam). It is not affiliated with Xiaomi or Mi Home. [Source code and updates](https://github.com/Songmanual/MijiaDeck).
+MijiaDeck is an independent, free and open-source project based on [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows), with camera transport based on [micam](https://github.com/eugeneRover/micam). It is not affiliated with Xiaomi or Mi Home. [Source code and updates](https://github.com/ShengTong1/MiHomeHub).

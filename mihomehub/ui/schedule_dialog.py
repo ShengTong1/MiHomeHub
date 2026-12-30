@@ -67,8 +67,7 @@ class ScheduleDialog(OverlayDialog):
             QListWidget {{ color: {SiColors.TEXT_PRIMARY}; outline: none; }}
             QListWidget::item {{ padding: 0; margin-bottom: 6px; background: {SiColors.CARD};
                                  border: 1px solid transparent; border-radius: 10px; }}
-            QListWidget::item:selected {{ background: {SiColors.ACCENT_SURFACE};
-                border-color: {SiColors.ACCENT_BORDER}; color: {SiColors.TEXT_PRIMARY}; }}
+            QListWidget::item:hover {{ background: {SiColors.BTN_HOVER}; }}
             QTimeEdit {{ color: {SiColors.TEXT_PRIMARY}; background: {SiColors.SURFACE};
                 border: 1px solid {SiColors.LINE}; border-radius: 8px; font-size: 11pt; }}
             QTimeEdit:focus, QComboBox:focus {{ border-color: {SiColors.THEME}; }}
@@ -139,6 +138,9 @@ class ScheduleDialog(OverlayDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         self.tasks = QListWidget()
+        # 当前行仍用于键盘导航和菜单定位，选中状态不参与绘制。
+        self.tasks.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.tasks.setMouseTracking(True)
         self.tasks.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tasks.customContextMenuRequested.connect(self._context_menu)
         self.tasks.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -361,7 +363,8 @@ class ScheduleDialog(OverlayDialog):
         self.tasks.setItemWidget(item, row)
 
     def refresh(self):
-        selected = self.selected()
+        selected = self.tasks.currentItem()
+        selected_id = selected.data(Qt.UserRole) if selected else None
         self.tasks.clear()
         current = 0
         for rule in sorted(self.scheduler.rules.values(), key=lambda r: r.time):
@@ -377,7 +380,7 @@ class ScheduleDialog(OverlayDialog):
             self._row(item, rule, d, text)
             item.setToolTip(text)
             item.setData(Qt.ItemDataRole.UserRole, rule.id)
-            if rule == selected:
+            if rule.id == selected_id:
                 current = self.tasks.count() - 1
         self.tasks.setCurrentRow(current)
         self.add_btn.setEnabled(bool(self.devices) and not self.scheduler.error)

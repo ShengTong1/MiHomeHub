@@ -291,6 +291,20 @@ def _check_features(application, window, report_path, report):
     window._all_devices[-1].online = True
     window.apply_app_features()
     report["checks"].append("no-online-speaker-disabled")
+    from mihomehub.ui.about_dialog import AboutDialog
+    from PySide6.QtGui import QDesktopServices
+    about = AboutDialog(window, api_version="5.x")
+    about.show()
+    QTest.qWait(300)
+    with patch.object(QDesktopServices, "openUrl", return_value=True) as launch:
+        about._github_btn.click()
+        if launch.call_args.args[0].toString() != "https://github.com/ShengTong1/MiHomeHub":
+            raise RuntimeError("Unexpected repository link")
+    if not about._panel.grab().save(str(report_path.with_suffix(".about.png"))):
+        raise RuntimeError("About screenshot failed")
+    about.reject()
+    QTest.qWait(200)
+    report["checks"].append("about-repository-link")
     _check_schedules(application, window, report_path, report)
     window._tray.show_quick()
     QTest.qWait(260)
@@ -362,7 +376,20 @@ def _check_schedules(app, window, path, report):
     dlg = ScheduleDialog(scheduler, window._all_devices, window)
     dlg.show()
     QTest.qWait(260)
+    from PySide6.QtCore import Qt
     tasks = dlg.tasks
+    tasks.setFocus()
+    tasks.setCurrentRow(0)
+    QTest.qWait(100)
+    before = tasks.viewport().grab().toImage()
+    QTest.keyClick(tasks, Qt.Key_Down)
+    QTest.qWait(100)
+    after = tasks.viewport().grab().toImage()
+    if tasks.currentRow() != 1 or tasks.selectedItems() or before != after:
+        raise RuntimeError("Keyboard navigation changed schedule row appearance")
+    if not after.save(str(path.with_suffix(".focus.png"))):
+        raise RuntimeError("Schedule screenshot failed")
+    report["checks"].append("schedule-keyboard-no-highlight")
     tasks.itemWidget(tasks.item(1)).switch.click()
     QTest.qWait(240)
     if Scheduler().rules[dlg.selected().id].enabled or "sample-" in tasks.item(1).toolTip():

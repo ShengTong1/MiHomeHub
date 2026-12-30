@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-os.environ.setdefault("MIJIADECK_DATA_DIR", tempfile.mkdtemp(prefix="mijiadeck-shared-appear-"))
+os.environ.setdefault("MIHOMEHUB_DATA_DIR", tempfile.mkdtemp(prefix="mihomehub-shared-appear-"))
 
 from mihomehub.core import boards_store
 from mihomehub.core.boards_store import BoardStoreView

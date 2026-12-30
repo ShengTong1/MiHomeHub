@@ -6,7 +6,7 @@ MiHomeHub is a third-party desktop client and is not affiliated with Xiaomi.
 
 Source: https://github.com/huanyuejue/MiHome-Windows
 
-This project is derived from MiHome-Windows. Existing copyright notices are retained. The project remains under GPL-3.0-or-later; see LICENSE.
+[MiHomeHub](https://github.com/ShengTong1/MiHomeHub) is maintained by ShengTong1. Copyright © 2026 MiHome-Windows contributors. This project is derived from MiHome-Windows. Existing copyright notices are retained. The project remains under GPL-3.0-or-later; see LICENSE.
 
 ## mijiaAPI and UI dependencies
 
@@ -26,9 +26,9 @@ Pinned reference commit: 2cc9d9e7607014d1d05c17bc5676544fbb0d5d24
 
 CameraRelay.java is the local adapter used for experimental testing. The upstream transport source is not checked into this repository. No explicit redistribution license was found at the pinned revision. Attribution alone is not redistribution permission.
 
-The maintainer has elected to include the compiled camera-relay.jar and its linked upstream transport classes in the v1.0.1 full distribution. **Upstream redistribution permission has not been confirmed.** The project being free of charge, non-commercial and open source does not itself grant that permission. This notice records the unresolved status; it does not replace permission or relicense upstream code under MiHomeHub's GPL. Generated binaries remain excluded from the Git source tree. See tools/camera_relay/README.md.
+The optional local --with-camera build includes the compiled camera-relay.jar and its linked transport classes. The default portable build omits them. **Upstream redistribution permission has not been confirmed.** The project being free of charge, non-commercial and open source does not itself grant that permission. This notice records the unresolved status; it does not replace permission or relicense upstream code under MiHomeHub's GPL. Generated binaries remain excluded from the Git source tree. See tools/camera_relay/README.md.
 
-The full distribution includes a reduced Temurin/OpenJDK 21 runtime. Its `legal/` notices and `release` metadata are preserved next to its files. OpenJDK source is available from https://github.com/adoptium/temurin21-binaries and https://github.com/openjdk/jdk21u ; consult the bundled runtime metadata for its build version. No system-wide Java installation is required.
+The optional camera build includes a reduced Temurin/OpenJDK 21 runtime. Its `legal/` notices and `release` metadata are preserved next to its files. OpenJDK source is available from https://github.com/adoptium/temurin21-binaries and https://github.com/openjdk/jdk21u ; consult the bundled runtime metadata for its build version. No system-wide Java installation is required.
 
 ## Branding
 

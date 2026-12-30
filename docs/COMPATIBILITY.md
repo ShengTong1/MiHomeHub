@@ -1,6 +1,6 @@
 # 兼容性与验证记录 / Compatibility
 
-记录范围为 MiHomeHub 当前源码（2026-12-30），已发布版本的能力以各版说明为准。此页区分实机反馈、接口识别和模拟测试，不将“能看到设备”视为所有操作都已验证。
+记录范围为 MiHomeHub 当前源码（2026-12-31），已发布版本的能力以各版说明为准。此页区分实机反馈、接口识别和模拟测试，不将“能看到设备”视为所有操作都已验证。
 
 ## 已有证据
 
@@ -9,9 +9,9 @@
 | 多路智能开关 | 分路识别、独立开关及状态回填；面板本体展示各路状态 | `xiaomi.switch.w3` 有本地实机操作反馈。其他型号仍需逐一反馈；面板温度是设备属性，不保证代表室内温度。 |
 | 温湿度设备 | 卡片读取并显示温度、湿度；有可用读数的设备可加入托盘 | 本地使用中已读取 `anseny.sensor_ht.0314b`、`miaomiaoce.sensor_ht.t2`、`miaomiaoce.sensor_ht.t9` 的规格与读数。固件版本未统一记录，不保证同品牌全部型号。 |
 | 摄像头 | 实时预览、画质切换、静音、全屏；兼容云台型号支持拖动 | `chuangmi.camera.029a02` 有本地实机使用反馈。摄像头传输为实验性功能，固件、权限及网络均可能影响结果。 |
-| 调光、色温、RGB 灯 | 按可写属性显示亮度、色温和颜色控件，遵守属性范围 | 实机 xiaomi.light.bar2 已通过文字指令开关及亮度 1% / 2% 回读。色温只读，RGB 仅模拟验证。 |
-| 本地定时 | 仅一次、每天、周一到周五或自定义星期执行开关 | xiaomi.light.bar2 一次性关灯已回读。应用须运行、登录、联网，错过指定分钟不补执行。 |
-| 语音控制 | 主窗口和托盘输入中文指令 | 统一由在线小爱音箱执行，需登录并联网。悬浮按钮与托盘输入栏共用开关，音箱指令仅通过模拟测试。 |
+| 调光、色温、RGB 灯 | 按可写属性显示亮度、色温和颜色控件，遵守属性范围 | 历史实机 xiaomi.light.bar2 在原本地控制路径验证过开关及亮度 1% / 2% 回读。色温只读，RGB 仅模拟验证。 |
+| 本地定时 | 仅一次、每天、周一到周五或自定义星期执行开关 | xiaomi.light.bar2 一次性关灯已回读。行内启停、右键菜单与无选中高亮键盘导航使用模拟设备验证。应用须运行、登录、联网，错过指定分钟不补执行。 |
+| 语音控制 | 主窗口和托盘输入中文指令 | 通过在线小爱音箱 execute-text-directive 交给小米云理解，首选离线时自动选择第一台在线音箱，需登录并联网。悬浮按钮与托盘输入栏共用开关，音箱指令仅通过模拟测试。 |
 | 插座、电视、洗衣机等 | 按设备类别和可写电源属性提供快捷开关 | 不能将“读取到电源属性”视为开机、唤醒或所有控制功能均已验证。洗衣机电源不等于开始洗涤。 |
 
 The table distinguishes local hardware feedback, metadata recognition and simulated-device testing. A visible card or an available property is not proof of complete compatibility. Power, brightness and a one-time power-off schedule were verified by device readback on xiaomi.light.bar2. RGB interaction was tested with simulated devices.
@@ -22,13 +22,13 @@ The table distinguishes local hardware feedback, metadata recognition and simula
 - 存在感应、门窗等设备如果没有当前版本已实现的读数或操作，只展示名称、房间和在线状态；不因其类别名为“传感器”就进入托盘清单。
 - 普通灯和分路开关直接操作；面板本体展示状态。空调等设备的专用小控制窗尚未提供。
 - 只执行账号中已有的米家手动场景。高级设备设置、云端定时和自动化配置请在米家 APP 中完成。
-- 当前程序界面主要为中文。macOS 在计划中，尚无发布包。
+- 当前程序界面主要为中文。仅支持 Windows。
 - 当前发布包面向 Windows 10 1903+ / Windows 11 x64；完整 Win11 实机回归尚待补充，不支持 Win7 / Win8。
 - 文档和网站截图使用虚构示例数据；摄像头截图中的画面为 AI 生成示意，不能作为型号适配证明。
 
 ## 如何反馈型号 / Report compatibility
 
-请在 [GitHub Issues](https://github.com/Songmanual/MijiaDeck/issues) 提供：
+请在 [GitHub Issues](https://github.com/ShengTong1/MiHomeHub/issues) 提供：
 
 1. MiHomeHub 版本、Windows 版本。
 2. 设备型号（例如 `xiaomi.switch.w3`）和固件版本；不知道的字段可以写“未记录”。

@@ -1,3 +1,5 @@
+> 历史版本存档。以下旧程序名和附件名仅供迁移参考，当前功能及安装方式请见 [MiHomeHub](../README.md)。
+
 # MijiaDeck v1.0.1
 
 开源免费的第三方米家 Windows 桌面客户端，让常用智能家居操作直接在电脑上完成。
@@ -32,4 +34,4 @@ macOS 版本已列入后续适配计划，目前尚未发布，不承诺具体�
 
 MijiaDeck is a free, open-source **Windows desktop client for Xiaomi Mi Home (Mijia)**. View compatible cameras remotely and drag to pan/tilt, choose a XiaoAI speaker from the system tray, control playback and volume, and send text commands to the selected speaker. The full ZIP includes the experimental camera relay and a private Java runtime. Upstream micam redistribution permission remains unconfirmed; see the bundled third-party notices. A macOS edition is planned but not yet available. The current UI is primarily in Chinese.
 
-基于 [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows) 改进，保留原作者与依赖项目署名。MijiaDeck 与小米、米家官方没有隶属关系。项目源码与更新：[Songmanual/MijiaDeck](https://github.com/Songmanual/MijiaDeck)。
+基于 [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows) 改进，保留原作者与依赖项目署名。MijiaDeck 与小米、米家官方没有隶属关系。项目源码与更新：[ShengTong1/MiHomeHub](https://github.com/ShengTong1/MiHomeHub)。

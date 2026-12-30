@@ -118,7 +118,7 @@ def test_saved_startup_theme_and_settings(monkeypatch, saved, system, background
 
 def test_selecting_follow_theme_switches_legacy_fixed_mode_and_saves(monkeypatch, tmp_path):
     from mihomehub.core import board_store, settings_store
-    monkeypatch.setenv("MIJIADECK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MIHOMEHUB_DATA_DIR", str(tmp_path))
     settings_store.set_theme_mode("dark")
     host = QWidget()
     host.apply_app_bg = Mock()

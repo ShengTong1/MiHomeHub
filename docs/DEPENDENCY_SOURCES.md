@@ -1,6 +1,6 @@
 # Bundled libraries, notices and corresponding sources
 
-MiHomeHub is GPL-3.0-or-later. Its corresponding source and build scripts are available beside the release at https://github.com/Songmanual/MijiaDeck (select the matching release tag). Dependency versions for this binary are recorded in `build-info.json`; unmodified installed license texts are collected under `licenses/`.
+MiHomeHub is GPL-3.0-or-later. Its corresponding source and build scripts are available at https://github.com/ShengTong1/MiHomeHub (see source_commit in build-info.json). Dependency versions for this binary are recorded in `build-info.json`; unmodified installed license texts are collected under `licenses/`.
 
 ## Qt / PySide6 / Shiboken 6.8.3
 
