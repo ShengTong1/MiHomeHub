@@ -103,8 +103,13 @@ class UpdateChecker(QObject):
 
     def _run(self) -> None:
         try:
-            info = fetch_latest_release()
-        except Exception as exc:  # 网络异常全部转回调，绝不打崩进程
-            self.check_finished.emit(None, exc)
-        else:
-            self.check_finished.emit(info, None)
+            result = (fetch_latest_release(), None)
+        except Exception as exc:
+            result = (None, exc)
+        try:
+            self.check_finished.emit(*result)
+        except RuntimeError:
+            # 网络返回前用户可能已关闭并销毁父窗口。
+            import shiboken6
+            if shiboken6.isValid(self):
+                raise

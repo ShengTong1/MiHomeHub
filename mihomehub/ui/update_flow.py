@@ -23,6 +23,10 @@ def check_update(parent, manual: bool) -> None:
 
     def _finish(info, error) -> None:
         checker.deleteLater()
+        if not manual:
+            from mihomehub.core.settings_store import get_check_update_enabled
+            if not get_check_update_enabled():
+                return
         if error is not None:
             if manual:
                 Toast.info(parent, f"检查更新失败：{error}", 4000)

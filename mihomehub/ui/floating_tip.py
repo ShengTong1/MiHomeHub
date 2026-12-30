@@ -131,7 +131,6 @@ class _HoverFilter(QObject):
         self._widget = widget
         self._provider = provider
         self._delay = delay
-        self._key = id(widget)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._present)
@@ -144,10 +143,14 @@ class _HoverFilter(QObject):
         self._leave_timer.timeout.connect(self._maybe_hide)
         # 宿主销毁时同步清理全局注册表，避免 id() 复用后
         # 悬空条目对已删除 C++ 对象调用 deleteLater
-        self.destroyed.connect(self._on_destroyed)
+        # destroyed 发出时自身的绑定槽已失效；旧过滤器也不能删掉新安装的实例。
+        key, token = id(widget), id(self)
 
-    def _on_destroyed(self) -> None:
-        _FILTERS.pop(self._key, None)
+        def release():
+            if id(_FILTERS.get(key)) == token:
+                _FILTERS.pop(key, None)
+
+        self.destroyed.connect(release)
 
     def _text(self) -> str:
         try:
@@ -157,7 +160,7 @@ class _HoverFilter(QObject):
         return str(value or "")
 
     def _present(self) -> None:
-        if not self._widget.isVisible():
+        if not shiboken6.isValid(self._tip) or not self._widget.isVisible():
             return
         text = self._text()
         if not text.strip():
@@ -190,7 +193,8 @@ class _HoverFilter(QObject):
         # 鼠标仍在卡片（含子控件）内就保持提示，真正离开才收起
         if self._widget.isVisible() and self._pointer_inside():
             return
-        self._tip.hide()
+        if shiboken6.isValid(self._tip):
+            self._tip.hide()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         etype = event.type()
@@ -203,7 +207,7 @@ class _HoverFilter(QObject):
             self._timer.stop()
             if etype == QEvent.Type.Leave:
                 self._leave_timer.start()
-            else:
+            elif shiboken6.isValid(self._tip):
                 self._tip.hide()
         return False
 
@@ -214,7 +218,7 @@ _FILTERS: dict[int, _HoverFilter] = {}
 
 def _ensure_tip() -> FloatingTip:
     global _TIP
-    if _TIP is None:
+    if _TIP is None or not shiboken6.isValid(_TIP):
         _TIP = FloatingTip()
     return _TIP
 
@@ -248,5 +252,5 @@ def install_deep(widget: QWidget, provider, delay: int = 380) -> None:
 
 def retheme() -> None:
     """主题切换后重绘当前提示（颜色在 paintEvent 里实时取）。"""
-    if _TIP is not None:
+    if _TIP is not None and shiboken6.isValid(_TIP):
         _TIP.update()

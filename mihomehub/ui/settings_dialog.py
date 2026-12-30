@@ -520,12 +520,12 @@ class SettingsDialog(OverlayDialog):
             chip.setChecked(key == current)
 
     def _build_features_page(self) -> QScrollArea:
-        """应用功能：开机自启动、系统托盘、托盘方式启动、隐藏无功能设备。"""
+        """应用功能：开机自启动、系统托盘、托盘方式启动、隐藏无功能设备、自动检测新版本。"""
         # ── 开机自启动（写注册表 HKCU Run，默认关闭） ──
         self._autostart_item, self._autostart_label, self._autostart_desc, autostart_row = \
             self._make_item("开机自启动", "")
         self._autostart_toggle = themed_switch()
-        # 自启动仅构建版支持：开发模式置灰并提示，保存时清理残留注册项
+        # 自启动仅构建版支持：开发模式置灰并提示，保存时不改注册表
         self._autostart_supported = settings_store.autostart_supported()
         if self._autostart_supported:
             self._autostart_desc.setText(
@@ -533,8 +533,8 @@ class SettingsDialog(OverlayDialog):
             self._autostart_toggle.setChecked(settings_store.get_autostart())
         else:
             self._autostart_desc.setText(
-                "仅构建版（build.ps1 产物 dist/MiHomeHub.exe）支持；当前为源码运行模式，"
-                "保存设置时将清除残留的自启动注册项")
+                "仅 Windows 打包版支持，当前运行方式不会更改开机自启动设置")
+        self._original_autostart = self._autostart_toggle.isChecked()
         _sync_switch(self._autostart_toggle)
         self._autostart_toggle.setEnabled(self._autostart_supported)
         autostart_row.addWidget(self._autostart_toggle)
@@ -553,16 +553,17 @@ class SettingsDialog(OverlayDialog):
         self._start_min_item, self._start_min_label, self._start_min_desc, start_min_row = \
             self._make_item(
                 "以系统托盘方式启动",
-                "开启后，启动软件时将以系统托盘的方式静默启动，不唤出主界面（该功能需开启系统托盘功能可选）")
+                "需开启系统托盘。下次启动时隐藏主窗口，首次使用、升级后首次启动或托盘不可用时仍显示主窗口")
         self._start_min_toggle = themed_switch()
-        self._start_min_toggle.setChecked(settings_store.get_start_minimized())
+        self._start_min_toggle.setChecked(
+            self._tray_toggle.isChecked() and settings_store.get_start_minimized())
         _sync_switch(self._start_min_toggle)
         start_min_row.addWidget(self._start_min_toggle)
 
         # ── 隐藏无可控制功能的设备 ──
         self._hide_item, self._hide_label, self._hide_desc, hide_row = self._make_item(
             "隐藏无可控制功能的设备",
-            "无公开功能规格或规格无属性的设备（如部分蓝牙类产品）将不在主页显示")
+            "在主页和托盘隐藏音箱、无公开规格或规格无属性的设备。规格未知时暂时保留")
         self._hide_toggle = themed_switch()
         self._hide_toggle.setChecked(settings_store.get_hide_no_func_devices())
         _sync_switch(self._hide_toggle)
@@ -571,8 +572,7 @@ class SettingsDialog(OverlayDialog):
         # ── 自动检测新版本 ──
         self._update_item, self._update_label, self._update_desc, update_row = self._make_item(
             "自动检测新版本",
-            "开启时，会在每次启动应用时自动从 Github 仓库获取新版本信息，"
-            "有则提示更新")
+            "启动时从 GitHub 检查新版本，发现更新时在主窗口底部提示")
         self._update_toggle = themed_switch()
         self._update_toggle.setChecked(settings_store.get_check_update_enabled())
         _sync_switch(self._update_toggle)
@@ -746,8 +746,8 @@ class SettingsDialog(OverlayDialog):
 
     def _apply_autostart_state(self, supported: bool) -> None:
         """开发模式下灰置自启动行（开关透明度 + 文字变灰）。"""
-        color = SiColors.TEXT_PRIMARY if supported else SiColors.TEXT_DISABLED
-        desc_color = SiColors.TEXT_SECONDARY if supported else SiColors.TEXT_FAINT
+        color = SiColors.TEXT_PRIMARY if supported else SiColors.TEXT_SECONDARY
+        desc_color = SiColors.TEXT_SECONDARY
         self._autostart_label.setStyleSheet(
             f"color: {color}; background: transparent; font-size: 10pt;")
         self._autostart_desc.setStyleSheet(
@@ -1055,16 +1055,16 @@ class SettingsDialog(OverlayDialog):
             return
         if self._bg_edit.text().strip() and not self._commit_bg_edit():
             return
+        try:
+            settings_store.save_app_features(
+                tray=self._tray_toggle.isChecked(), minimized=self._start_min_toggle.isChecked(),
+                hide=self._hide_toggle.isChecked(), updates=self._update_toggle.isChecked())
+        except OSError:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "无法保存设置", "请检查数据目录的写入权限和剩余空间后重试。")
+            return
         board_store.set_bg(self._pending_bg)
-        settings_store.set_minimize_to_tray(self._tray_toggle.isChecked())
-        # 子开关仅在父开关开启时有效，关闭时强制写入 False
-        if self._tray_toggle.isChecked():
-            settings_store.set_start_minimized(self._start_min_toggle.isChecked())
-        else:
-            settings_store.set_start_minimized(False)
         settings_store.set_voice_fab_enabled(self._voice_fab_toggle.isChecked())
-        settings_store.set_hide_no_func_devices(self._hide_toggle.isChecked())
-        settings_store.set_check_update_enabled(self._update_toggle.isChecked())
         settings_store.set_theme_mode(self._pending_mode)
         settings_store.set_theme_color(self._pending_color)
         settings_store.set_custom_theme_color(self._custom_value)
@@ -1075,12 +1075,15 @@ class SettingsDialog(OverlayDialog):
         old_scale = self._original_ui_scale
         self._scale_changed = abs(self._pending_ui_scale - old_scale) >= 1e-6
         settings_store.set_ui_scale(self._pending_ui_scale)
-        # 开机自启动写注册表：失败不阻断其余设置保存。
-        # 开发模式开关已置灰为关，此处顺带清掉历史残留的无效注册项
-        try:
-            settings_store.set_autostart(self._autostart_toggle.isChecked())
-        except OSError:
-            pass
+        # 仅在用户明确切换时修改 Run 值，避免覆盖其他安装或外部变更。
+        enabled = self._autostart_toggle.isChecked()
+        if self._autostart_supported and enabled != self._original_autostart:
+            try:
+                settings_store.set_autostart(enabled)
+            except OSError:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "开机自启动未保存",
+                                    "无法修改 Windows 启动项，请检查权限。其他设置已保存。")
         self.accept()
 
     def done(self, result) -> None:  # noqa: N802
@@ -1105,9 +1108,12 @@ class SettingsDialog(OverlayDialog):
 
     def _on_tray_toggled(self, enabled: bool) -> None:
         """父开关变化时启用/禁用子设置项。"""
+        if not enabled:
+            self._start_min_toggle.setChecked(False)
+            _sync_switch(self._start_min_toggle)
         self._start_min_toggle.setEnabled(enabled)
-        label_color = SiColors.TEXT_PRIMARY if enabled else SiColors.TEXT_DISABLED
-        desc_color = SiColors.TEXT_SECONDARY if enabled else SiColors.TEXT_FAINT
+        label_color = SiColors.TEXT_PRIMARY if enabled else SiColors.TEXT_SECONDARY
+        desc_color = SiColors.TEXT_SECONDARY
         self._start_min_label.setStyleSheet(
             f"color: {label_color}; background: transparent; font-size: 10pt;")
         self._start_min_desc.setStyleSheet(

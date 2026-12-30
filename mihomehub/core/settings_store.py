@@ -45,11 +45,25 @@ def _read_raw() -> dict:
     raw.pop("default_speaker_did", None)  # 旧版输出音箱，下一次保存时清理
     for k, v in _DEFAULTS.items():
         raw.setdefault(k, copy.deepcopy(v))
+    # 手工编辑或旧版迁移后的字符串 "false" 不能按非空字符串判作开启。
+    for key in ("minimize_to_tray", "start_minimized", "hide_no_func_devices",
+                "check_update_enabled", "tray_intro_seen"):
+        value = raw[key]
+        if not isinstance(value, bool):
+            raw[key] = str(value).strip().lower() in ("true", "1")
     return raw
 
 
 def _write_raw(raw: dict) -> None:
     _json_store.write_json(_json_store.data_file(_FILENAME), raw)
+
+
+def save_app_features(*, tray: bool, minimized: bool, hide: bool, updates: bool) -> None:
+    """四个本地选项一起落盘，避免父子开关部分写入或失败后误报成功。"""
+    raw = _read_raw()
+    raw.update(minimize_to_tray=tray, start_minimized=tray and minimized,
+               hide_no_func_devices=hide, check_update_enabled=updates)
+    _json_store.write_json(_json_store.data_file(_FILENAME), raw, strict=True)
 
 
 def get_minimize_to_tray() -> bool:
@@ -336,7 +350,8 @@ def get_autostart() -> bool:
     except OSError:
         return False
     target = _command_target(value)
-    return target is not None and target.exists()
+    return (target is not None and target == Path(sys.argv[0]).resolve()
+            and target.is_file())
 
 
 def _command_target(value: str) -> Path | None:
@@ -376,13 +391,13 @@ def set_autostart(value: bool) -> None:
                               _autostart_command())
         return
     # 关闭前校验现有值归属：源码形态（开发模式）与打包形态共用同名 Run 值，
-    # 源码版保存会无条件删掉打包版已写入的合法自启条目（两形态互踩）。
+    # 不得因关闭自启而删掉其他安装已写入的合法自启条目。
     # 仅当现有值指向打包版 exe（本形态）或目标已不存在（残留清理）时才删除；
     # 指向其他可执行文件时保留（可能属另一形态或第三方占用）。
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY) as key:
             existing, _ = winreg.QueryValueEx(key, _RUN_VALUE_NAME)
-    except OSError:
+    except FileNotFoundError:
         return  # 值不存在，无需删除
     existing_target = _command_target(existing)
     if existing_target is None:

@@ -67,8 +67,6 @@ class TrayController:
         # 快捷窗口的信号接线统一在 _create_quick_window 内做一次，
         # 此处重复连接曾导致每次触发弹两次对话框
 
-        # 托盘图标常驻，无需可用性检查也尝试显示
-        self._tray.show()
 
     def _rebuild_board_menu(self) -> None:
         """每次弹出菜单重建「桌面卡片」子菜单：每块板勾选 + 管理入口。"""
@@ -294,10 +292,10 @@ class TrayController:
 
     def set_tray_visible(self, visible: bool) -> None:
         """按设置开关托盘图标显隐：开启时常驻图标可见，关闭时隐藏。"""
-        try:
-            self._tray.setVisible(visible)
-        except Exception:
-            pass
+        if not visible:
+            self._pending_show = False
+            self.hide_quick()
+        self._tray.setVisible(visible)
 
     def is_available(self) -> bool:
-        return QSystemTrayIcon.isSystemTrayAvailable()
+        return self._tray.isVisible() and QSystemTrayIcon.isSystemTrayAvailable()

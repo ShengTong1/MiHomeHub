@@ -217,6 +217,7 @@ class MainWindow(QMainWindow):
         # 隐藏无可控制功能的设备（设置开关，默认关）
         from mihomehub.core.settings_store import get_hide_no_func_devices
         self._hide_no_func = get_hide_no_func_devices()
+        self._tab_device_ids: set[str] = set()
         # 产品页名称回退的异步查询防重入
         self._localize_busy = False
         # DPI 变化时恢复期望逻辑尺寸：Qt 在缩放变化后保持物理尺寸
@@ -1016,7 +1017,8 @@ class MainWindow(QMainWindow):
 
         def _run() -> None:
             from mihomehub.ui.update_flow import check_update
-            check_update(self, manual=False)
+            if get_check_update_enabled() and self._network_online:
+                check_update(self, manual=False)
 
         QTimer.singleShot(3000, self, _run)
 
@@ -2072,6 +2074,7 @@ class MainWindow(QMainWindow):
         states = {did: state if did in online else None for did, state in states.items()}
         for did, state in states.items():
             self._apply_power_state(did, state)
+        self._refresh_spec_filter()
         self._maybe_localize_names()
         # 只刷新托盘行的按钮状态：设备清单没变就不整表重建，
         # 否则快捷窗开着时每 5 秒滚回顶部、悬停行被替换
@@ -2160,6 +2163,7 @@ class MainWindow(QMainWindow):
             dialog = getattr(self, "_generic_windows", {}).get(did)
             if dialog is not None:
                 dialog.panel.set_metrics_banner(text)
+        self._refresh_spec_filter()
         self._maybe_localize_names()
         self._push_tray_metrics()
         self._load_task_done('metrics', generation=load_ticket)
@@ -2263,8 +2267,18 @@ class MainWindow(QMainWindow):
         state = self._service.spec_has_published_functions(device.spec_type)
         return state is not False
 
+    def _refresh_spec_filter(self) -> None:
+        # 首次构建时规格可能还没返回。仅成员变化时重排，避免轮询打断操作。
+        if not self._hide_no_func:
+            return
+        if {d.did for d in self._displayed_devices()} != self._tab_device_ids:
+            self._rebuild_tabs()
+            self._rebuild_grid()
+            self._update_count_label()
+            self._update_tray_devices()
+
     def _displayed_devices(self) -> list[DeviceInfo]:
-        """主页/托盘展示列表（含家庭/房间过滤与“隐藏无功能设备”）。"""
+        """主页/托盘共享的功能过滤结果，尚未按家庭和房间筛选。"""
         if not self._hide_no_func:
             return self._all_devices
         return [d for d in self._all_devices if self._device_has_functions(d)]
@@ -2355,11 +2369,15 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
         self._tab_buttons.clear()
 
+        displayed = self._displayed_devices()
+        self._tab_device_ids = {d.did for d in displayed}
         rooms = [_ALL_ROOMS] + sorted({
-            d.room_name for d in self._all_devices
+            d.room_name for d in displayed
             if (self._current_home == _ALL_HOMES or d.home_name == self._current_home)
             and d.room_name and d.room_name != "未知"
         })
+        if self._current_room not in rooms:
+            self._current_room = _ALL_ROOMS
         for room in rooms:
             btn = RoomTab(room)
             btn.clicked.connect(lambda _, r=room: self._select_room(r))
@@ -3087,12 +3105,8 @@ class MainWindow(QMainWindow):
         # 托盘常驻时关闭窗口仅隐藏到托盘，不退出（除非走托盘"退出"）
         # 用户可在设置中关闭此行为，此时直接退出
         from mihomehub.core.settings_store import get_minimize_to_tray
-        if get_minimize_to_tray() and not self._force_quit and self._tray is not None:
-            # 隐藏窗口前确保托盘图标可见，常驻运行等待托盘重新呼出
-            try:
-                self._tray.set_tray_visible(True)
-            except Exception:
-                pass
+        if (get_minimize_to_tray() and not self._force_quit
+                and self._tray is not None and self._tray.is_available()):
             event.ignore()
             self.hide()
             self._restore_board_after_main()
