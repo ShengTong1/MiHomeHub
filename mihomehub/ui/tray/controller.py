@@ -247,6 +247,7 @@ class TrayController:
         opener(did)
 
     def set_devices(self, devices: list[DeviceInfo], known_power: dict[str, bool | None]) -> None:
+        self._quick._editing_cards = getattr(self._main, "_tray_manager", None) is not None
         self._quick.set_devices(devices, known_power)
 
     def update_power_states(self, states: dict[str, bool | None]) -> None:

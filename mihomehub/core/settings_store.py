@@ -25,7 +25,6 @@ _DEFAULTS: dict = {
     "theme": "system",  # system / light / dark
     "theme_color": "green",
     "custom_theme_color": "#333333",
-    "speaker_enabled": True,
     "default_speaker_did": "",
     "ui_scale": 1.0,    # 界面缩放个人微调乘数（叠加在系统 DPI 缩放之上），需重启生效
     "device_card_density": "standard",
@@ -44,10 +43,13 @@ def _read_raw() -> dict:
     if raw.get("version") != _VERSION:
         return copy.deepcopy(_DEFAULTS)
     raw.pop("hide_no_func_devices", None)
+    # 旧版明确关闭音箱转发的用户，升级后须主动开启语音控制。
+    if str(raw.pop("speaker_enabled", True)).strip().lower() not in ("true", "1"):
+        raw["voice_fab_enabled"] = False
     for k, v in _DEFAULTS.items():
         raw.setdefault(k, copy.deepcopy(v))
     # 手工编辑或旧版迁移后的字符串 "false" 不能按非空字符串判作开启。
-    for key in ("minimize_to_tray", "start_minimized", "speaker_enabled", "voice_fab_enabled",
+    for key in ("minimize_to_tray", "start_minimized", "voice_fab_enabled",
                 "check_update_enabled", "tray_intro_seen"):
         value = raw[key]
         if not isinstance(value, bool):
@@ -65,14 +67,6 @@ def _save_feature(key, value):
     if key == "minimize_to_tray" and not value:
         raw["start_minimized"] = False
     _json_store.write_json(_json_store.data_file(_FILENAME), raw, strict=True)
-
-
-def get_speaker_enabled() -> bool:
-    return _read_raw()["speaker_enabled"]
-
-
-def set_speaker_enabled(value: bool) -> None:
-    _save_feature("speaker_enabled", bool(value))
 
 
 def get_default_speaker_did() -> str:

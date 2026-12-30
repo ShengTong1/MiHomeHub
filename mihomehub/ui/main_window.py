@@ -131,6 +131,10 @@ _APPEARANCE_BINDINGS: tuple[tuple[str, object], ...] = (
 )
 
 
+class VoiceCommandError(ValueError):
+    """可直接显示的语音控制状态提示。"""
+
+
 class MainWindow(QMainWindow):
     _loading_progress = Signal(int, int, str)
     _power_channel_changed = Signal(str)
@@ -176,6 +180,7 @@ class MainWindow(QMainWindow):
         self._current_home: str = ""
         self._current_room = _ALL_ROOMS
         self._settings_dialog: SettingsDialog | None = None
+        self._tray_manager: TrayManagerDialog | None = None
         # did -> 开关状态记忆；None 表示确认无开关能力。
         # 探测结论是设备的固有属性，跨家庭/房间/刷新复用；
         # 串行队列 FIFO 保证探测与开关写入的回调顺序不会互相覆盖
@@ -1032,6 +1037,8 @@ class MainWindow(QMainWindow):
             return
         self._finish_loading(success=False)
         self._account_transition = True
+        if getattr(self, "_tray_manager", None) is not None:
+            self._tray_manager.reject()
         self._poll_timer.stop()
         self._presence_timer.stop()
         self._metrics_timer.stop()
@@ -1188,7 +1195,10 @@ class MainWindow(QMainWindow):
         self._push_tray_metrics()
         prepare_device_cards(devices)
         from mihomehub.core.device_controls import prune_tray_selection, supports_card_power
-        prune_tray_selection(devices)
+        try:
+            prune_tray_selection(devices)
+        except OSError:
+            Toast.info(self, "托盘配置保存失败，请检查数据目录权限", 3000)
         for device in devices:
             if not supports_card_power(device) or not device.online:
                 self._known_power[device.did] = None
@@ -1407,6 +1417,9 @@ class MainWindow(QMainWindow):
         logger.warning("产品页名称查询失败: %s", error)
 
     def _update_tray_devices(self) -> None:
+        editor = getattr(self, "_tray_manager", None)
+        if editor is not None:
+            editor.sync_selection(self._all_devices)
         if self._tray is not None:
             self._tray.set_devices(self._all_devices, self._known_power)
 
@@ -1580,31 +1593,33 @@ class MainWindow(QMainWindow):
         if not self._all_devices:
             Toast.info(self, "请先刷新获取设备列表", 2500)
             return
-        # 不再收起快捷窗口：点「编辑卡片」时托盘面板保持在原处。之前先 hide
-        # 再恢复，但焦点丢失后 is_quick_visible() 已为 False，恢复逻辑失效，
-        # 表现为「点编辑卡片，托盘窗口就自己关了」；was_quick_visible 捕获+
-        # 恢复的残留代码还会在管理窗期间用户手动收起后把快捷窗重新弹出来。
-        # 主窗口可能已隐藏到托盘，管理对话框需独立显示
-        parent = None if self.isHidden() else self
-        dlg = TrayManagerDialog(self._all_devices, parent)
-        # 非模态：不阻塞主窗口的关闭/最小化（用户反馈：不关掉它就无法关闭
-        # 或最小化主窗口）。结果在 finished 回调里处理，语义与 exec 一致。
+        dlg = getattr(self, "_tray_manager", None)
+        if dlg is not None:
+            dlg.sync_selection(self._all_devices)
+            dlg.raise_()
+            dlg.activateWindow()
+            return
+        # 独立于主窗的模态设置页；持有唯一实例，避免旧对话框覆盖新配置。
+        dlg = self._tray_manager = TrayManagerDialog(self._all_devices)
         dlg.setWindowModality(Qt.WindowModality.NonModal)
+        quick = getattr(self._tray, "_quick", None)
+        if quick is not None:
+            quick._editing_cards = True
 
-        def _on_manager_finished(result: int) -> None:
-            # 数据须在 deleteLater 前取出
-            order = dlg.selected_order()
+        def finished(result):
+            self._tray_manager = None
+            quick = getattr(self._tray, "_quick", None)
+            if quick is not None:
+                quick._editing_cards = False
             if result == int(QDialog.DialogCode.Accepted):
-                from mihomehub.core import tray_store as _ts
-                # 两处写入保持同一展示顺序：order 为准，devices 按它排序落盘
-                dids = [it["id"] for it in order if it["type"] == "device"]
-                _ts.save(dids)
-                _ts.save_order(order)
+                if quick is not None and quick._filter_home:
+                    quick._set_home_filter(None)
                 self._update_tray_devices()
-                Toast.info(self, "托盘项目已更新", 2000)
+                Toast.info(quick if quick is not None and quick.isVisible() else self,
+                           "托盘项目已更新", 2000)
             dlg.deleteLater()
 
-        dlg.finished.connect(_on_manager_finished)
+        dlg.finished.connect(finished)
         dlg.show()
         dlg.raise_()
         dlg.activateWindow()
@@ -1634,7 +1649,14 @@ class MainWindow(QMainWindow):
         device = next((d for d in self._all_devices if d.did == did), None)
         if device is None or not tray_eligible(device):
             return
-        tray_store.set_device_selected(did, selected)
+        try:
+            tray_store.set_device_selected(did, selected)
+        except OSError:
+            Toast.info(self, "托盘保存失败，请检查数据目录权限", 3000)
+            return
+        quick = getattr(getattr(self, "_tray", None), "_quick", None)
+        if selected and quick is not None and quick._filter_home not in (None, device.home_name):
+            quick._set_home_filter(None)
         self._update_tray_devices()
         Toast.info(self, '已添加到托盘窗口' if selected else '已从托盘窗口移除', 1600)
 
@@ -1642,7 +1664,11 @@ class MainWindow(QMainWindow):
         from mihomehub.core import tray_store
         if kind != 'device':
             return
-        tray_store.remove_item(kind, item_id)
+        try:
+            tray_store.remove_item(kind, item_id)
+        except OSError:
+            Toast.info(self._tray._quick, "托盘保存失败，请检查数据目录权限", 3000)
+            return
         self._update_tray_devices()
 
     def show_about(self) -> None:
@@ -1713,29 +1739,24 @@ class MainWindow(QMainWindow):
             for speaker in speakers:
                 if speaker.did == preferred:
                     return speaker
-            if speakers:
-                try:
-                    settings_store.set_default_speaker_did("")
-                except OSError:
-                    logger.warning("无法清除失效的首选音箱")
         return speakers[0] if speakers else None
 
     def _update_voice_fab(self) -> None:
-        from mihomehub.core.settings_store import get_voice_fab_enabled, get_speaker_enabled
+        from mihomehub.core.settings_store import get_voice_fab_enabled
         show = (self._access_state() == 'ready' and get_voice_fab_enabled()
                 and not (self._load_active and self._load_full_page))
-        speaker_mode = get_speaker_enabled()
-        speaker = self._voice_speaker() if speaker_mode and self._access_state() == 'ready' else None
-        self._voice_fab.set_mode(speaker_mode)
-        show = show and (not speaker_mode or speaker is not None)
+        speaker = self._voice_speaker() if show else None
+        self._voice_fab.setEnabled(speaker is not None)
+        self._voice_fab.setToolTip(f"语音控制 · {speaker.name} · {speaker.room_name}" if speaker
+                                   else "暂无在线小爱音箱")
         if getattr(self, "_settings_dialog", None) is not None:
             self._settings_dialog.refresh_speakers(self._all_devices)
         self._voice_fab.setVisible(show)
-        if not show:
+        if not show or speaker is None:
             self._voice_fab.collapse()
 
     def _on_voice_command(self, text: str, source=None, home=None) -> None:
-        from mihomehub.core.voice_command import CommandError, execute_command, parse_command
+        from mihomehub.core import settings_store
 
         if not text.strip():
             return
@@ -1754,7 +1775,7 @@ class MainWindow(QMainWindow):
         self._voice_hosts = {host}
         ticket = self._voice_ticket = getattr(self, "_voice_ticket", 0) + 1
         started = time.monotonic()
-        VoiceFeedback.show_message(host, "正在理解指令…", busy=True)
+        VoiceFeedback.show_message(host, "正在检查音箱…", busy=True)
         watchdog = QTimer(self)
         watchdog.setSingleShot(True)
 
@@ -1776,12 +1797,12 @@ class MainWindow(QMainWindow):
                     if shiboken6.isValid(target):
                         VoiceFeedback.show_message(target, message)
 
-            # 快速解析失败也留出一帧以上的反馈，避免执行提示一闪而过。
+            # 快速失败也留出一帧以上的反馈，避免执行提示一闪而过。
             delay = max(0, 350 - int((time.monotonic() - started) * 1000))
             QTimer.singleShot(delay, self, display)
 
         def failed(error):
-            if isinstance(error, CommandError):
+            if isinstance(error, VoiceCommandError):
                 finish(str(error))
             elif isinstance(error, TimeoutError):
                 finish("执行超时，请检查设备实际状态")
@@ -1795,19 +1816,11 @@ class MainWindow(QMainWindow):
                     or (self._load_active and self._load_full_page)):
                 finish("当前无法控制设备，请检查登录和网络状态")
                 return
-            room = None
-            if source is None:
-                home = None if self._current_home == _ALL_HOMES else self._current_home
-                room = None if self._current_room == _ALL_ROOMS else self._current_room
-            from mihomehub.core import settings_store
-            from mihomehub.core.voice_command import Command
-            if settings_store.get_speaker_enabled():
-                speaker = self._voice_speaker()
-                if speaker is None:
-                    raise CommandError("没有在线小爱音箱，可在应用功能中切换到本地模式")
-                command = Command(speaker, "speaker", text)
-            else:
-                command = parse_command(text, self._all_devices, home=home, room=room)
+            if not settings_store.get_voice_fab_enabled():
+                raise VoiceCommandError("语音控制已关闭")
+            speaker = self._voice_speaker()
+            if speaker is None:
+                raise VoiceCommandError("暂无在线小爱音箱")
         except Exception as exc:
             failed(exc)
             return
@@ -1816,51 +1829,23 @@ class MainWindow(QMainWindow):
 
         def current():
             return (self._service is service and not self._account_transition
-                    and self._access_state() == 'ready' and any(d is command.device for d in self._all_devices))
+                    and self._access_state() == 'ready' and any(d is speaker for d in self._all_devices))
 
         def run():
             if not active() or not current():
-                raise CommandError("指令已过期或账号、设备列表已变化，请重新输入")
-            if settings_store.get_speaker_enabled() != (command.kind == "speaker"):
-                raise CommandError("语音控制模式已变更，请重新输入")
-            if command.kind == "speaker":
-                if not command.device.online or self._voice_speaker() is not command.device:
-                    raise CommandError("音箱已变更，请重新输入")
-                service.run_action(command.device.did, "execute-text-directive", _in=[text, 0])
-                return f"指令已发送至「{command.device.name}」", None
-            return execute_command(command, service)
+                raise VoiceCommandError("指令已过期或账号、设备列表已变化，请重新输入")
+            if not settings_store.get_voice_fab_enabled():
+                raise VoiceCommandError("语音控制已关闭")
+            if not speaker.online or self._voice_speaker() is not speaker:
+                raise VoiceCommandError("音箱已变更，请重新输入")
+            service.run_action(speaker.did, "execute-text-directive", _in=[text, 0])
+            return f"指令已发送至「{speaker.name}」"
 
-        def done(result):
-            if not active():
-                return
-            try:
-                if not current():
-                    finish("账号或设备列表已变化，请检查设备实际状态")
-                    return
-                message, state = result
-                finish(message)
-                if command.kind == 'speaker':
-                    return
-                if command.kind == 'power':
-                    self._publish_power({command.device.did: state})
-                else:
-                    # 只重读目标设备，避免全屋刷新排队或使加载中的全量读数失效。
-                    from mihomehub.core.settings_store import get_metrics_selection
-                    did = command.device.did
-                    selections = get_metrics_selection()
+        def done(message):
+            if active():
+                finish(message if current() else "账号或设备列表已变化，请检查设备实际状态")
 
-                    def publish(metrics):
-                        if shiboken6.isValid(self) and current() and ticket == self._voice_ticket:
-                            self._on_detail_metrics(did, metrics.get(did))
-
-                    self._jobs.submit(lambda: service.read_metrics([did], selections),
-                                      on_success=publish, priority=PRIORITY_CONTROL)
-                self._refresh_control_detail(command.device.did)
-            except Exception as exc:
-                logger.exception("处理语音控制结果失败")
-                failed(exc)
-
-        VoiceFeedback.show_message(host, f"正在执行「{command.device.name}」的指令…", busy=True)
+        VoiceFeedback.show_message(host, f"正在执行「{speaker.name}」的指令…", busy=True)
         try:
             self._jobs.submit(run, on_success=done, priority=PRIORITY_CONTROL, on_error=failed)
         except Exception as exc:

@@ -4,10 +4,10 @@
 from dataclasses import replace
 
 import qtawesome as qta
-from PySide6.QtCore import Qt, QTime
+from PySide6.QtCore import Qt, QTime, QSize
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
+    QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QStackedWidget, QTimeEdit, QVBoxLayout, QWidget,
 )
 
@@ -65,7 +65,7 @@ class ScheduleDialog(OverlayDialog):
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ height: 0; background: none; }}
             QListWidget {{ color: {SiColors.TEXT_PRIMARY}; outline: none; }}
-            QListWidget::item {{ padding: 12px; margin-bottom: 8px; background: {SiColors.CARD};
+            QListWidget::item {{ padding: 0; margin-bottom: 6px; background: {SiColors.CARD};
                                  border: 1px solid transparent; border-radius: 10px; }}
             QListWidget::item:selected {{ background: {SiColors.ACCENT_SURFACE};
                 border-color: {SiColors.ACCENT_BORDER}; color: {SiColors.TEXT_PRIMARY}; }}
@@ -114,7 +114,13 @@ class ScheduleDialog(OverlayDialog):
         self._place_overlay()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape and self.pages.currentIndex():
+        if (not self.pages.currentIndex() and self.selected()
+                and (event.key() == Qt.Key_Menu
+                     or event.key() == Qt.Key_F10 and event.modifiers() & Qt.ShiftModifier)):
+            item = self.tasks.currentItem()
+            pos = self.tasks.visualItemRect(item).center()
+            self._show_menu(item, self.tasks.viewport().mapToGlobal(pos))
+        elif event.key() == Qt.Key.Key_Escape and self.pages.currentIndex():
             self.cancel()
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             focus = self.focusWidget()
@@ -133,7 +139,9 @@ class ScheduleDialog(OverlayDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         self.tasks = QListWidget()
-        self.tasks.currentItemChanged.connect(self._selection)
+        self.tasks.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tasks.customContextMenuRequested.connect(self._context_menu)
+        self.tasks.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.tasks.itemDoubleClicked.connect(lambda _: self.edit())
         layout.addWidget(self.tasks)
         self.empty = QLabel()
@@ -142,11 +150,6 @@ class ScheduleDialog(OverlayDialog):
         layout.addWidget(self.empty, 1)
         row = QHBoxLayout()
         layout.addLayout(row)
-        self.toggle_btn = button("停用", self.toggle)
-        self.edit_btn = button("编辑", self.edit)
-        self.delete_btn = button("删除", self.delete)
-        for btn in (self.toggle_btn, self.edit_btn, self.delete_btn):
-            row.addWidget(btn)
         row.addStretch()
         self.add_btn = button("新建定时", self.add, True)
         row.addWidget(self.add_btn)
@@ -192,7 +195,7 @@ class ScheduleDialog(OverlayDialog):
         self.device.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.device.lineEdit().setPlaceholderText("搜索设备名称或房间")
         for d in self.devices.values():
-            label = f"{d.name} · {d.home_name} / {d.room_name} · {d.did}"
+            label = " · ".join(filter(None, (d.name, d.room_name)))
             if d.online is not True:
                 label += "（离线或未知）"
             self.device.addItem(qta.icon(device_icon_name(d.model), color=SiColors.THEME_DIM), label, d.did)
@@ -291,11 +294,71 @@ class ScheduleDialog(OverlayDialog):
         item = self.tasks.currentItem()
         return self.scheduler.rules.get(item.data(Qt.ItemDataRole.UserRole)) if item else None
 
-    def _selection(self):
+    def _context_menu(self, pos):
+        item = self.tasks.itemAt(pos)
+        if item:
+            self._show_menu(item, self.tasks.viewport().mapToGlobal(pos))
+
+    def _show_menu(self, item, position):
+        self.tasks.setCurrentItem(item)
         rule = self.selected()
-        for btn in (self.toggle_btn, self.edit_btn, self.delete_btn):
-            btn.setEnabled(rule is not None)
-        self.toggle_btn.setText("停用" if rule and rule.enabled else "启用")
+        if not rule:
+            return
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.setStyleSheet(
+            f"QMenu {{ background: {SiColors.CARD}; color: {SiColors.TEXT_PRIMARY};"
+            f" border: 1px solid {SiColors.LINE}; padding: 5px; }}"
+            "QMenu::item { padding: 7px 22px; border-radius: 5px; }"
+            f"QMenu::item:selected {{ background: {SiColors.ACCENT_SURFACE}; }}")
+        for title, operation in (("停用" if rule.enabled else "启用", self.toggle),
+                                 ("编辑", self.edit), ("删除", self.delete)):
+            # 列表可能在菜单弹出后被定时器刷新，不能误操作新选中的任务。
+            menu.addAction(title).triggered.connect(
+                lambda _, op=operation: op() if self.selected() is rule else None)
+        menu.popup(position)
+
+    def _row(self, item, rule, device, text):
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(14, 6, 14, 10)
+        layout.setSpacing(10)
+        color = SiColors.THEME_DIM if rule.enabled else SiColors.TEXT_MUTED
+        if device:
+            icon = QLabel()
+            icon.setPixmap(qta.icon(device_icon_name(device.model), color=color).pixmap(22, 22))
+            layout.addWidget(icon)
+        labels = QVBoxLayout()
+        labels.setSpacing(3)
+        for i, line in enumerate(text.split("\n", 1)):
+            label = QLabel(line)
+            label.setTextFormat(Qt.PlainText)
+            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            fg = (SiColors.TEXT_PRIMARY if not i else SiColors.TEXT_SECONDARY) if rule.enabled else color
+            label.setStyleSheet(f"color: {fg}; font-size: {10 if not i else 9}pt;")
+            labels.addWidget(label)
+        layout.addLayout(labels, 1)
+        more = button("⋯", lambda: self._show_menu(item, more.mapToGlobal(more.rect().bottomLeft())))
+        more.setAccessibleName("定时任务菜单")
+        more.setToolTip("编辑、删除或启停任务")
+        more.setStyleSheet(secondary_button_qss("3px 9px"))
+        layout.addWidget(more)
+        switch = themed_switch()
+        switch.setAutoDefault(False)
+        switch.setAccessibleName("停用任务" if rule.enabled else "启用任务")
+        switch.setChecked(rule.enabled)
+        switch.setProgressImmediate(float(rule.enabled))
+
+        def toggle_row():
+            self.tasks.setCurrentItem(item)
+            self.toggle()
+
+        switch.clicked.connect(toggle_row)
+        layout.addWidget(switch)
+        row.switch = switch
+        row.more = more
+        item.setSizeHint(QSize(0, max(76, layout.sizeHint().height() + 8)))
+        self.tasks.setItemWidget(item, row)
 
     def refresh(self):
         selected = self.selected()
@@ -303,21 +366,20 @@ class ScheduleDialog(OverlayDialog):
         current = 0
         for rule in sorted(self.scheduler.rules.values(), key=lambda r: r.time):
             d = self.devices.get(rule.did)
-            name = f"{d.name} · {d.room_name}" if d else "设备不可用"
+            name = " · ".join(filter(None, (d.name, d.room_name))) if d else "设备不可用"
             action = "打开" if rule.action == "on" else "关闭"
             when = "下次 " + rule.next_date if rule.enabled else "已停用"
             status = f"   ·   {rule.status}" if rule.status else ""
-            text = (f"{rule.time}    {action}   {name}（{rule.did[-6:]}）\n"
+            text = (f"{rule.time}    {action}   {name}\n"
                     f"{cycle(rule.days)}   ·   {when}{status}")
-            item = QListWidgetItem(text, self.tasks)
-            if d:
-                item.setIcon(qta.icon(device_icon_name(d.model), color=SiColors.THEME_DIM))
+            item = QListWidgetItem(self.tasks)
+            item.setData(Qt.AccessibleTextRole, text)
+            self._row(item, rule, d, text)
             item.setToolTip(text)
             item.setData(Qt.ItemDataRole.UserRole, rule.id)
             if rule == selected:
                 current = self.tasks.count() - 1
         self.tasks.setCurrentRow(current)
-        self._selection()
         self.add_btn.setEnabled(bool(self.devices) and not self.scheduler.error)
         if self.pages.currentIndex() == 0:
             hint = "" if self.tasks.count() else "暂无任务，点击「新建定时」添加设备开关。"
@@ -394,6 +456,8 @@ class ScheduleDialog(OverlayDialog):
         try:
             operation()
         except OSError:
+            if self.pages.currentIndex() == 0:
+                self.refresh()
             self._error("保存失败，请检查数据目录权限。")
             return
         self.cancel()

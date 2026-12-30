@@ -11,7 +11,7 @@
 | 摄像头 | 实时预览、画质切换、静音、全屏；兼容云台型号支持拖动 | `chuangmi.camera.029a02` 有本地实机使用反馈。摄像头传输为实验性功能，固件、权限及网络均可能影响结果。 |
 | 调光、色温、RGB 灯 | 按可写属性显示亮度、色温和颜色控件，遵守属性范围 | 实机 xiaomi.light.bar2 已通过文字指令开关及亮度 1% / 2% 回读。色温只读，RGB 仅模拟验证。 |
 | 本地定时 | 仅一次、每天、周一到周五或自定义星期执行开关 | xiaomi.light.bar2 一次性关灯已回读。应用须运行、登录、联网，错过指定分钟不补执行。 |
-| 语音控制 | 主窗口和托盘输入中文指令 | 默认由在线小爱音箱执行，音箱指令通过模拟测试。关闭音箱模式后在本机解析，按设备规格校验可写属性。两种模式均需登录并联网。 |
+| 语音控制 | 主窗口和托盘输入中文指令 | 统一由在线小爱音箱执行，需登录并联网。悬浮按钮与托盘输入栏共用开关，音箱指令仅通过模拟测试。 |
 | 插座、电视、洗衣机等 | 按设备类别和可写电源属性提供快捷开关 | 不能将“读取到电源属性”视为开机、唤醒或所有控制功能均已验证。洗衣机电源不等于开始洗涤。 |
 
 The table distinguishes local hardware feedback, metadata recognition and simulated-device testing. A visible card or an available property is not proof of complete compatibility. Power, brightness and a one-time power-off schedule were verified by device readback on xiaomi.light.bar2. RGB interaction was tested with simulated devices.

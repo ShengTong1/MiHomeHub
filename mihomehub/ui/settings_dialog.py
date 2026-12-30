@@ -495,20 +495,17 @@ class SettingsDialog(OverlayDialog):
             "显示系统托盘图标", "左键打开快捷面板。开启时关闭主窗口会最小化到托盘",
             settings_store.get_minimize_to_tray(), settings_store.set_minimize_to_tray)
         self._fab_item, self._fab_label, self._fab_desc, self._voice_fab_toggle = feature(
-            "语音控制悬浮按钮", "在主窗口右下角显示文字输入按钮，不影响托盘输入",
+            "语音控制悬浮按钮", "同时显示悬浮按钮和托盘输入栏，文字发给小爱音箱",
             settings_store.get_voice_fab_enabled(), settings_store.set_voice_fab_enabled)
-        self._mode_item, self._mode_label, self._mode_desc, self._speaker_toggle = feature(
-            "语音指令交给小爱音箱执行", "开启后将文字发送至音箱并允许语音回复。关闭后仅在本机解析",
-            settings_store.get_speaker_enabled(), settings_store.set_speaker_enabled)
         self._speaker_item, self._speaker_label, self._speaker_desc, row = self._make_item(
-            "默认指挥的音箱", "首选音箱离线时自动改用第一台在线音箱")
+            "默认音箱", "首选音箱离线时自动改用第一台在线音箱")
         self._speaker_combo = themed_combo([])
         self._speaker_combo.setFixedWidth(238)
         row.addWidget(self._speaker_combo)
         self.refresh_speakers(self._devices)
         self._speaker_combo.currentIndexChanged.connect(self._select_speaker)
         return self._build_scroll([self._autostart_item, self._tray_item, self._fab_item,
-                                   self._mode_item, self._speaker_item])
+                                   self._speaker_item])
 
     def refresh_speakers(self, devices):
         from mihomehub.core.models import online_speakers
@@ -528,9 +525,9 @@ class SettingsDialog(OverlayDialog):
         combo.setCurrentIndex(max(0, combo.findData(preferred)))
         combo.blockSignals(False)
         combo.setEnabled(bool(speakers))
-        self._speaker_item.setVisible(self._speaker_toggle.isChecked())
+        self._speaker_item.setVisible(self._voice_fab_toggle.isChecked())
         self._speaker_desc.setText("首选音箱离线时自动改用第一台在线音箱" if speakers
-                                   else "悬浮按钮已隐藏，可关闭上方开关使用本地模式")
+                                   else "暂无在线小爱音箱，语音输入已停用")
 
     def _select_speaker(self, index):
         try:
@@ -556,7 +553,7 @@ class SettingsDialog(OverlayDialog):
             self._apply_features()
 
     def _apply_features(self):
-        self._speaker_item.setVisible(self._speaker_toggle.isChecked())
+        self._speaker_item.setVisible(self._voice_fab_toggle.isChecked())
         if hasattr(self.parent(), "apply_app_features"):
             self.parent().apply_app_features()
 
@@ -617,7 +614,7 @@ class SettingsDialog(OverlayDialog):
     def _apply_styles(self) -> None:
         """主题相关内联样式：构造与 retheme 共用。"""
         panel_card = f"QFrame {{ background: {SiColors.CARD}; border-radius: 10px; }}"
-        for item in (self._tray_item, self._mode_item, self._fab_item,
+        for item in (self._tray_item, self._fab_item,
                      self._theme_item, self._color_item, self._autostart_item,
                      self._speaker_item, self._scale_item,
                      self._density_item):
@@ -633,13 +630,13 @@ class SettingsDialog(OverlayDialog):
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
         self._title_label.setStyleSheet(
             f"color: {SiColors.TEXT_PRIMARY}; background: transparent;")
-        for label in (self._tray_label, self._mode_label, self._fab_label,
+        for label in (self._tray_label, self._fab_label,
                       self._theme_label, self._color_label, self._custom_label, self._autostart_label,
                       self._speaker_label, self._scale_label,
                       self._density_label):
             label.setStyleSheet(
                 f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 10pt;")
-        for desc in (self._tray_desc, self._mode_desc, self._fab_desc,
+        for desc in (self._tray_desc, self._fab_desc,
                      self._theme_desc, self._color_desc, self._autostart_desc,
                      self._bg_custom_label,
                      self._speaker_desc, self._scale_desc,
@@ -680,7 +677,7 @@ class SettingsDialog(OverlayDialog):
             f"QLineEdit:disabled {{ color: {SiColors.TEXT_DISABLED}; }}")
         self._on_custom_text_changed(self._custom_edit.text())
         for switch in (self._voice_fab_toggle, self._autostart_toggle,
-                       self._tray_toggle, self._speaker_toggle):
+                       self._tray_toggle):
             from PySide6.QtGui import QColor
             switch.style_data.background_color_starting = QColor(SiColors.THEME)
             switch.style_data.background_color_ending = QColor(SiColors.THEME)

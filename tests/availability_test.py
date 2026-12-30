@@ -45,7 +45,7 @@ class AvailabilityTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         from mihomehub.core import settings_store
-        settings_store.set_speaker_enabled(False)
+        settings_store.set_voice_fab_enabled(True)
         self.window = MainWindow()
         self.quick = self.window._tray._quick
         self.speaker = DeviceInfo('speaker', 'Speaker', 'xiaomi.wifispeaker.test', 'Home', 'Room', True)
@@ -111,7 +111,7 @@ class AvailabilityTest(unittest.TestCase):
         self.assertEqual(self.window._access_state(), 'ready')
         self.assertFalse(self.window._scroll.isHidden())
 
-    def test_assistant_does_not_require_a_speaker(self):
+    def test_inputs_disabled_without_online_speaker(self):
         self.window._logged_out = False
         self.window._reconnecting = False
         self.window._load_active = False
@@ -123,39 +123,14 @@ class AvailabilityTest(unittest.TestCase):
             self.assertEqual(self.window._access_hint.text(), "")
             self.assertFalse(hasattr(self.quick, "_audio_bar"))
             self.assertFalse(self.quick._voice_frame.isHidden())
-            self.assertFalse(self.window._voice_fab.isHidden())
-
-    def test_both_inputs_use_only_local_power_and_publish_confirmed_state(self):
-        from PySide6.QtCore import Qt
-        self.window._logged_out = self.window._load_active = self.window._reconnecting = False
-        self.light.name = "桌面显示器挂灯"
-        self.window._all_devices = [self.speaker, self.light]
-        self.window._sync_access_ui()
-        self.quick.set_devices(self.window._all_devices, {})
-        service = self.window._service
-        service.power_state.return_value = False
-        jobs = self.window._jobs
-        for edit in (self.window._voice_fab._edit, self.quick._voice_edit):
-            jobs.reset_mock()
-            service.reset_mock()
-            edit.setText("关闭显示器挂灯")
-            QTest.keyClick(edit, Qt.Key_Return)
-            jobs.submit.assert_called_once()
-            task = jobs.submit.call_args
-            result = task.args[0]()
-            task.kwargs["on_success"](result)
-            service.set_power_state.assert_called_once_with("light", False)
-            service.run_action.assert_not_called()
-            self.assertIs(self.window._known_power["light"], False)
-            jobs.reset_mock()
-            edit.setText("打开小爱音箱")
-            QTest.keyClick(edit, Qt.Key_Return)
-            jobs.submit.assert_not_called()
+            self.assertFalse(self.window._voice_fab.isEnabled())
+            self.assertFalse(self.quick._voice_edit.isEnabled())
+            self.assertIn("暂无在线", self.quick._hint_full)
 
     def test_voice_feedback_tracks_latest_request_and_blocks_logout(self):
         from mihomehub.core.jobs import PRIORITY_CONTROL
         self.window._logged_out = self.window._load_active = self.window._reconnecting = False
-        self.window._all_devices = [self.light]
+        self.window._all_devices = [self.light, self.speaker]
         with patch("mihomehub.ui.main_window.VoiceFeedback.show_message") as notify:
             self.window._on_voice_command("打开Light")
             task = self.window._jobs.submit.call_args
@@ -163,10 +138,10 @@ class AvailabilityTest(unittest.TestCase):
             self.assertIn("正在执行", notify.call_args.args[1])
             self.window._on_voice_command("播放音乐")
             notify.reset_mock()
-            task.kwargs["on_success"](("打开成功", True))
+            task.kwargs["on_success"]("打开成功")
             QTest.qWait(420)
             self.assertEqual(notify.call_args.args[1], "打开成功")
-            self.assertTrue(self.window._known_power["light"])
+            self.window._service.set_power_state.assert_not_called()
             self.window._account_transition = True
             with self.assertRaisesRegex(ValueError, "账号"):
                 task.args[0]()
@@ -214,22 +189,16 @@ class AvailabilityTest(unittest.TestCase):
             win.hide()
             win.deleteLater()
 
-    def test_voice_brightness_busy_then_result_and_metrics(self):
+    def test_voice_busy_then_result(self):
         from PySide6.QtCore import Qt
-        from mihomehub.core.models import DeviceDetail, PropInfo
         from mihomehub.ui.toast import Toast
         w = self.window
         w._logged_out = w._load_active = w._reconnecting = False
         self.light.name = "桌面显示器挂灯"
-        w._all_devices = [self.light]
+        w._all_devices = [self.light, self.speaker]
         w._sync_access_ui()
         w.show()
         self.quick.set_devices(w._all_devices, {})
-        prop = PropInfo("brightness", "", "uint", True, True, (1, 100, 1))
-        w._service.device_detail.return_value = DeviceDetail("light", "", "", [prop], [])
-        w._service.read_props.return_value = {"brightness": 20}
-        w._service.read_metrics.return_value = {"light": "亮度 20%"}
-        w._board_host = Mock()
         for host, edit in ((w, w._voice_fab._edit), (self.quick, self.quick._voice_edit)):
             if host is w:
                 w._voice_fab.expand()
@@ -249,21 +218,17 @@ class AvailabilityTest(unittest.TestCase):
             w._jobs.submit.assert_called_once()
             task = w._jobs.submit.call_args
             task.kwargs["on_success"](task.args[0]())
-            w._service.write_prop.assert_called_once_with("light", "brightness", 20)
-            refresh = w._jobs.submit.call_args
-            refresh.kwargs["on_success"](refresh.args[0]())
+            w._service.run_action.assert_called_once_with(
+                "speaker", "execute-text-directive", _in=["将显示器挂灯亮度调整至20%", 0])
             QTest.qWait(420)
             Toast.info(host, "刷新完成")
             self.assertTrue(host._voice_feedback.isVisible())
-            self.assertIn("亮度 20%", host._voice_feedback._label.text())
-            self.assertEqual(self.quick._metrics["light"], "亮度 20%")
-            w._board_host.set_metrics.assert_called()
-        w._board_host = None
+            self.assertIn("指令已发送", host._voice_feedback._label.text())
 
     def test_voice_timeout_failure_and_stale_result(self):
         w = self.window
         w._logged_out = w._load_active = w._reconnecting = False
-        w._all_devices = [self.light]
+        w._all_devices = [self.light, self.speaker]
         with patch("mihomehub.ui.main_window._VOICE_TIMEOUT_MS", 10):
             w._on_voice_command("打开Light")
         old = w._jobs.submit.call_args
@@ -277,14 +242,15 @@ class AvailabilityTest(unittest.TestCase):
         QTest.qWait(420)
         self.assertIn("执行失败", w._voice_feedback._label.text())
         self.assertNotIn("private", w._voice_feedback._label.text())
+        self.speaker.online = False
         w._on_voice_command("播放音乐")
         QTest.qWait(420)
-        self.assertIn("暂不支持", w._voice_feedback._label.text())
+        self.assertIn("暂无在线", w._voice_feedback._label.text())
         w._service.set_power_state.assert_not_called()
 
     def test_account_switch_discards_queued_command(self):
         self.window._logged_out = self.window._load_active = self.window._reconnecting = False
-        self.window._all_devices = [self.light]
+        self.window._all_devices = [self.light, self.speaker]
         self.window._on_voice_command("打开Light")
         task = self.window._jobs.submit.call_args.args[0]
         self.window._all_devices = []

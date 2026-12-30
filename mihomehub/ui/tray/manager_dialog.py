@@ -32,11 +32,18 @@ class TrayManagerDialog(OverlayDialog):
     # 这个窗口总是叠在主窗口上打开：必须比主窗口亮一档，否则两者底色
     # 完全相同（都是 WINDOW_BG），边界和层次都看不出来（用户反馈）。
     PANEL_TONE = 1
+    PANEL_SHADOW = False
+
+    def _panel_qss(self):
+        return (f"QFrame#overlayPanel {{ background: {SiColors.DIALOG_BG_1};"
+                " border: none; border-radius: 16px; }")
 
     def __init__(self, devices: list[DeviceInfo], parent=None):
         # 与设备详情/添加抽屉同款观感：无边框圆角面板；
         # 但面板铺满窗口并带可拖拽标题栏，保持可移动性，无遮罩
-        super().__init__(parent, overlay=False)
+        super().__init__(parent, overlay=False, modal=Qt.WindowModality.NonModal)
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+                            | Qt.WindowStaysOnTopHint)
         devices = [device for device in devices if tray_eligible(device)]
         self.setWindowTitle("编辑卡片")
         self._drag_did: str | None = None
@@ -76,7 +83,7 @@ class TrayManagerDialog(OverlayDialog):
         header.addWidget(self._make_close_button())
         lay.addWidget(title_bar)
 
-        self._subtitle = QLabel("勾选加入托盘快捷窗口")
+        self._subtitle = QLabel("勾选后点击保存生效")
         self._subtitle.setStyleSheet(f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 9pt;")
         self._subtitle.setWordWrap(True)
         filter_row = QHBoxLayout()
@@ -137,6 +144,7 @@ class TrayManagerDialog(OverlayDialog):
 
         self._checks: dict[str, QPushButton] = {}
         selected = list(tray_store.load())
+        self._baseline = set(selected)
         dev_map = {d.did: d for d in devices}
         # 已选设备按 tray_store 顺序排列，未选设备在线优先+按名排序追加
         ordered = [dev_map[d] for d in selected if d in dev_map]
@@ -157,11 +165,16 @@ class TrayManagerDialog(OverlayDialog):
             row.setStyleSheet(self._row_style())
             rl = QHBoxLayout(row)
             rl.setContentsMargins(10, 8, 16, 8)
-            name = QLabel(f"{device_title(dev)}  ·  {dev.room_name}")
+            full_name = "  ·  ".join(filter(None, (device_title(dev), dev.room_name)))
+            name = QLabel()
+            name.setTextFormat(Qt.PlainText)
+            name.setText(name.fontMetrics().elidedText(full_name, Qt.ElideRight, 220))
+            name.setToolTip(full_name)
             name.setStyleSheet(f"color: {SiColors.TEXT_PRIMARY if dev.online else f'{SiColors.OFFLINE_TEXT}'}; background: transparent;")
             rl.addWidget(name, stretch=1)
             btn = QPushButton("✓" if dev.did in selected else "+")
             btn.setFixedSize(28, 28)
+            btn.setAutoDefault(False)
             btn.setCheckable(True)
             btn.setChecked(dev.did in selected)
             # 文字必须随勾选态同步：QSS 只负责背景色，固定文字会导致
@@ -194,9 +207,44 @@ class TrayManagerDialog(OverlayDialog):
             f"QPushButton {{ background: {SiColors.THEME}; border: none; border-radius: 8px; padding: 6px 16px; color: {SiColors.ON_THEME_TEXT}; font-weight: 600; }}"
             f"QPushButton:hover {{ background: {SiColors.THEME_HOVER}; }}")
         ok.clicked.connect(self.accept)
+        self._save_btn = ok
+        self._cancel_btn = cancel
+        self._title_label = header_title
         btn_row.addWidget(cancel)
         btn_row.addWidget(ok)
         lay.addLayout(btn_row)
+
+    def sync_selection(self, devices=None):
+        if devices is not None:
+            eligible = {d.did for d in devices if tray_eligible(d)}
+            for did, btn in self._checks.items():
+                btn.setEnabled(did in eligible)
+                btn.setToolTip("" if did in eligible else "设备列表已更新，此设备暂不可选")
+        # 只合并其他入口发生的变化，保留当前尚未提交的勾选。
+        selected = set(tray_store.load())
+        for did in self._baseline ^ selected:
+            if did in self._checks:
+                self._checks[did].setChecked(did in selected)
+        for did, btn in self._checks.items():
+            if not btn.isEnabled():
+                btn.setChecked(did in selected)
+        if selected != self._baseline and self._view == "sort":
+            self._rebuild_sort_view()
+        self._baseline = selected
+
+    def accept(self):
+        self.sync_selection()
+        selected = [item["id"] for item in self.selected_order()]
+        # 设备列表可能尚未完全加载。编辑可见设备时不删除暂缺的成员。
+        selected.extend(did for did in tray_store.load() if did not in self._checks)
+        try:
+            tray_store.save(selected)
+        except OSError:
+            self._subtitle.setText("保存失败，请检查目录权限后重试")
+            return
+        # 保存后立即通知快捷窗，避免淡出期间重复提交或重开旧窗口。
+        from PySide6.QtWidgets import QDialog
+        QDialog.done(self, QDialog.Accepted)
 
     def _build_room_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -311,7 +359,7 @@ class TrayManagerDialog(OverlayDialog):
         if self._view == "sort":
             self._subtitle.setText("长按拖拽调整托盘设备的显示顺序")
         else:
-            self._subtitle.setText("勾选加入托盘快捷窗口")
+            self._subtitle.setText("勾选后点击保存生效")
 
     def _rebuild_sort_view(self) -> None:
         """按当前勾选集合重建排序页：已加入的设备按顺序排列。"""
@@ -439,7 +487,11 @@ class TrayManagerDialog(OverlayDialog):
         此前无 retheme 时，托盘管理窗在主题切换后颜色停留旧主题
         （继承的 OverlayDialog.retheme 只刷面板底色与关闭按钮）。
         """
-        super().retheme()  # 面板底色 + 关闭按钮
+        super().retheme()
+        self._title_label.setStyleSheet(f"color: {SiColors.TEXT_PRIMARY}; background: transparent;")
+        from mihomehub.ui.si_theme import primary_button_qss, secondary_button_qss
+        self._save_btn.setStyleSheet(primary_button_qss("6px 16px"))
+        self._cancel_btn.setStyleSheet(secondary_button_qss("6px 16px"))
         self._subtitle.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 9pt;")
         self._room_btn.setStyleSheet(

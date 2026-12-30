@@ -87,6 +87,7 @@ class TrayQuickWindow(QDialog):
         self._devices: list[DeviceInfo] = []
         self._all_tray_devices: list[DeviceInfo] = []
         self._filter_home: str | None = None
+        self._editing_cards = False
         self._access_state = 'ready'
         self._known_power: dict[str, bool | None] = {}
         self._metrics: dict[str, str | None] = {}
@@ -243,7 +244,7 @@ class TrayQuickWindow(QDialog):
         voice_lay.addWidget(send_btn)
         self._voice_frame.hide()
         # 占位打字机与主页悬浮球共用同一实现：常量、节奏、停留
-        self._hint_full = "语音控制 · 输入“关闭显示器挂灯”"
+        self._hint_full = "小爱音箱 · 输入文字，回车发送"
         self._typewriter = TypewriterPlaceholder(self._voice_edit, self._hint_full)
 
         # 底部输入框：占满宽度
@@ -272,8 +273,6 @@ class TrayQuickWindow(QDialog):
         self.setMinimumSize(280 + 2 * _SHADOW_PAD, 280 + 2 * _SHADOW_PAD)
         self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._tray_dids: list[str] = tray_store.load()
-        # 设备顺序缓存：呼出时从 tray_store 刷新（见 _rebuild / show_near_tray）
-        self._tray_order: list[dict] | None = None
         # 弹窗位置与点击外部隐藏
         self._target_pos: QPoint | None = None
         self._pointer_has_entered = False
@@ -356,6 +355,8 @@ class TrayQuickWindow(QDialog):
     def _refresh_home_menu(self) -> None:
         """按全量设备重建家庭下拉；只有一个家庭时隐藏按钮。"""
         homes = sorted({d.home_name for d in self._all_tray_devices if d.home_name})
+        if self._filter_home not in homes:
+            self._filter_home = None
         if len(homes) <= 1:
             self._filter_home = None
             self._home_btn.hide()
@@ -405,7 +406,6 @@ class TrayQuickWindow(QDialog):
             self._light_control.reject()
         self._known_power = dict(known_power)
         self._tray_dids = tray_store.load()
-        self._tray_order = tray_store.load_order()
         self._update_voice_bar()
         if self.isVisible():
             self._rebuild()
@@ -451,19 +451,22 @@ class TrayQuickWindow(QDialog):
             show_status=board_store.get_show_status())
 
     def _update_voice_bar(self) -> None:
-        ready = self._access_state == 'ready'
-        from mihomehub.core.settings_store import get_speaker_enabled
-        speaker = get_speaker_enabled()
-        hint = "小爱同学 · 输入文字，回车发送" if speaker else "语音控制 · 本地模式"
-        if speaker and not getattr(self, "_has_speaker", False):
-            hint = "暂无在线小爱音箱，可切换本地模式"
+        ready = self._access_state == 'ready' and settings_store.get_voice_fab_enabled()
+        online = getattr(self, "_has_speaker", False)
+        hint = "小爱音箱 · 输入文字，回车发送" if online else "暂无在线小爱音箱"
+        self._voice_frame.setEnabled(ready and online)
+        if not ready or not online:
+            self._voice_edit.clear()
         if self._hint_full != hint:
             self._voice_edit.clear()
             self._hint_full = hint
             self._typewriter.set_text(hint)
         was_visible = self._voice_frame.isVisible()
         self._voice_frame.setVisible(ready)
-        if ready and self.isVisible():
+        if ready and not online:
+            self._typewriter.stop()
+            self._voice_edit.setPlaceholderText(hint)
+        elif ready and self.isVisible():
             # 仅在由隐藏变显示或尚未启动时才开跑，避免轮询 set_devices 每 5s 重置打字
             if not was_visible or not self._typewriter.is_active():
                 # 若正处于 1.8s 停留期（timer 已停但占位为全句），不打断
@@ -524,8 +527,10 @@ class TrayQuickWindow(QDialog):
             self.resize(self.width(), h)
 
     def _emit_voice(self) -> None:
-        text = self._voice_edit.text().strip()
-        if not text:
+        if not self._voice_frame.isEnabled():
+            return
+        text = self._voice_edit.text()
+        if not text.strip():
             return
         self._voice_edit.clear()
         self.voice_submitted.emit(text, self._filter_home)
@@ -624,6 +629,8 @@ class TrayQuickWindow(QDialog):
         super().leaveEvent(event)
 
     def _hide_after_pointer_leave(self) -> None:
+        if self._editing_cards:
+            return
         from PySide6.QtGui import QCursor
         from PySide6.QtWidgets import QApplication
         import shiboken6
@@ -788,25 +795,8 @@ class TrayQuickWindow(QDialog):
         dids = getattr(self, "_tray_dids", None)
         if dids is None:
             dids = self._tray_dids = tray_store.load()
-        order = getattr(self, "_tray_order", None)
-        if order is None:
-            order = self._tray_order = tray_store.load_order()
         lookup = {d.did: d for d in self._devices}
-        did_set = set(dids)
-        # 设备按 order 排序；不在 order 里的（异常文件兜底）追加末尾
-        rows: list[QFrame] = []
-        seen: set[str] = set()
-        for item in order:
-            t, i = item["type"], item["id"]
-            if t == "device" and i in did_set and lookup.get(i) is not None:
-                rows.append(self._make_row(lookup[i]))
-            else:
-                continue
-            seen.add(i)
-        for d in dids:
-            if d not in seen and lookup.get(d) is not None:
-                rows.append(self._make_row(lookup[d]))
-                seen.add(d)
+        rows = [self._make_row(lookup[did]) for did in dids if did in lookup]
         if not rows:
             self._empty.show()
             self._scroll.show()
@@ -1028,7 +1018,6 @@ class TrayQuickWindow(QDialog):
             self._show_immediately()
             return
         self._tray_dids = tray_store.load()
-        self._tray_order = tray_store.load_order()
         self._rebuild()
         # 语音指令条显隐需在计算弹出位置前确定，以便窗口高度正确
         self._update_voice_bar()

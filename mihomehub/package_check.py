@@ -107,6 +107,9 @@ def check_startup(entrypoint, report_path, *, upgrade=False, board=False, featur
             stack.enter_context(patch.object(main_window, 'MijiaService', return_value=Mock()))
             stack.enter_context(patch.object(main_window, 'JobExecutor', OfflineJobs))
             stack.enter_context(patch('mihomehub.core.availability.NetworkMonitor.check_now'))
+            if features:
+                settings_store.set_theme_mode(os.getenv("MIHOMEHUB_CHECK_THEME", "system"))
+                settings_store.set_ui_scale(float(os.getenv("MIHOMEHUB_CHECK_SCALE", "1")))
             settings_store.set_check_update_enabled(False)
             settings_store.set_start_minimized(upgrade)
             if board:
@@ -227,7 +230,7 @@ def _check_features(application, window, report_path, report):
     dialog._speaker_combo.setCurrentIndex(1)
     if not dialog._panel.grab().save(str(report_path.with_suffix(".features.png"))):
         raise RuntimeError("Features screenshot failed")
-    if not store.get_speaker_enabled() or store.get_default_speaker_did() != "sample-s":
+    if not store.get_voice_fab_enabled() or store.get_default_speaker_did() != "sample-s":
         raise RuntimeError("Default speaker selection failed")
     report["checks"].append("theme-no-overflow-speaker-selected")
     if report["packaged"]:
@@ -259,20 +262,129 @@ def _check_features(application, window, report_path, report):
         dialog._voice_fab_toggle.click()
         if window._voice_fab.isHidden() == enabled or store.get_voice_fab_enabled() != enabled:
             raise RuntimeError("Voice button mismatch")
-        dialog._speaker_toggle.click()
-        if store.get_speaker_enabled() != enabled:
-            raise RuntimeError("Speaker mode mismatch")
+        quick = window._tray._quick
+        if quick._voice_frame.isHidden() == enabled or dialog._speaker_item.isHidden() == enabled:
+            raise RuntimeError("Voice controls out of sync")
         QTest.qWait(250)
         dialog._panel.grab().save(str(report_path.with_suffix(f".switches-{enabled}.png")))
+    _check_tray_editor(application, window, dialog, report_path, report)
     dialog.reject()
+    QTest.qWait(200)
+    window._voice_fab.expand()
+    QTest.qWait(1500)
+    window._voice_fab.grab().save(str(report_path.with_suffix(".voice.png")))
+    window._voice_fab.collapse()
+    window._all_devices[-1].online = False
+    window.apply_app_features()
+    quick = window._tray._quick
+    window._tray.show_quick()
+    QTest.qWait(210)
+    if quick._voice_edit.isEnabled() or window._voice_fab.isEnabled():
+        raise RuntimeError("Offline speaker controls enabled")
+    quick.grab().save(str(report_path.with_suffix(".no-speaker.png")))
+    window._tray.hide_quick()
+    window._all_devices[-1].online = True
+    window.apply_app_features()
+    report["checks"].append("no-online-speaker-disabled")
+    _check_schedules(application, window, report_path, report)
     window._tray.show_quick()
     QTest.qWait(260)
     if not window._tray.is_quick_visible():
         raise RuntimeError("Tray popup unavailable")
     window._tray._quick.grab().save(str(report_path.with_suffix(".quick.png")))
     window._tray.hide_quick()
-    report["checks"].extend(("tray-disable-enable-popup", "voice-button-and-mode"))
+    report["checks"].extend(("tray-disable-enable-popup", "voice-global-switch"))
 
+
+
+def _check_tray_editor(app, window, settings, path, report):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from mihomehub.core import tray_store
+    quick = window._tray._quick
+    window._tray.show_quick()
+    QTest.qWait(250)
+    quick._edit_btn.click()
+    QTest.qWait(240)
+    editor = window._tray_manager
+    if not editor.isVisible() or not settings.isVisible() or editor.parentWidget() is not None:
+        raise RuntimeError("Tray editor not independent")
+    if not editor.windowFlags() & Qt.WindowStaysOnTopHint or editor._panel.graphicsEffect():
+        raise RuntimeError("Incorrect tray editor flags or shadow")
+    editor._checks["sample-0"].click()
+    editor._checks["sample-1"].click()
+    QTest.qWait(100)
+    pix = editor.grab()
+    img = pix.toImage()
+    if any(img.pixelColor(x, y).alpha() for x in (0, img.width()-1) for y in (0, img.height()-1)):
+        raise RuntimeError("Opaque editor corners")
+    pix.save(str(path.with_suffix(".editor.png")))
+    if app.platformName() == "windows":
+        import ctypes
+        point = editor.mapToGlobal(editor.rect().center())
+        top = app.topLevelAt(point)
+        report["editor_above_settings"] = top is editor
+        if top is not editor or not ctypes.windll.user32.IsWindowEnabled(int(editor.winId())):
+            raise RuntimeError("Editor covered or blocked")
+    editor._save_btn.click()
+    QTest.qWait(220)
+    if tray_store.load() != ["sample-0", "sample-1"] or set(quick._sub_labels) != set(tray_store.load()):
+        raise RuntimeError("Tray save did not reach visible rows")
+    quick.grab().save(str(path.with_suffix(".tray-saved.png")))
+    quick._edit_btn.click()
+    QTest.qWait(220)
+    editor = window._tray_manager
+    if not editor._checks["sample-0"].isChecked():
+        raise RuntimeError("Selection lost on reopen")
+    quick.remove_tray_item_requested.emit("device", "sample-0")
+    if editor._checks["sample-0"].isChecked() or tray_store.contains("sample-0"):
+        raise RuntimeError("Removal not reflected in editor")
+    editor.grab().save(str(path.with_suffix(".editor-removed.png")))
+    editor.reject()
+    window._tray.hide_quick()
+    report["checks"].append("editor-layer-corners-save-reopen-remove")
+
+
+def _check_schedules(app, window, path, report):
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMenu
+    from mihomehub.core.scheduler import Scheduler, Rule
+    from mihomehub.ui.schedule_dialog import ScheduleDialog
+    scheduler = Scheduler()
+    for i, time in enumerate(("07:30", "22:00")):
+        scheduler.put(Rule.create(f"sample-{i}", time, "off" if i else "on"))
+    dlg = ScheduleDialog(scheduler, window._all_devices, window)
+    dlg.show()
+    QTest.qWait(260)
+    tasks = dlg.tasks
+    tasks.itemWidget(tasks.item(1)).switch.click()
+    QTest.qWait(240)
+    if Scheduler().rules[dlg.selected().id].enabled or "sample-" in tasks.item(1).toolTip():
+        raise RuntimeError("Schedule switch or identifier mismatch")
+    dlg._panel.grab().save(str(path.with_suffix(".tasks.png")))
+    pos = tasks.visualItemRect(tasks.item(1)).center()
+    viewport = tasks.viewport()
+    app.sendEvent(viewport, QContextMenuEvent(QContextMenuEvent.Mouse, pos, viewport.mapToGlobal(pos)))
+    QTest.qWait(160)
+    menu = app.activePopupWidget()
+    if not isinstance(menu, QMenu) or [a.text() for a in menu.actions()] != ["启用", "编辑", "删除"]:
+        raise RuntimeError("Schedule menu missing")
+    menu.grab().save(str(path.with_suffix(".menu.png")))
+    menu.actions()[1].trigger()
+    menu.close()
+    QTest.qWait(150)
+    if not dlg.editing or "sample-" in dlg.device.currentText():
+        raise RuntimeError("Schedule edit failed")
+    dlg._panel.grab().save(str(path.with_suffix(".edit-task.png")))
+    dlg.cancel()
+    dlg.add()
+    dlg.device.setCurrentIndex(0)
+    QTest.qWait(140)
+    dlg._panel.grab().save(str(path.with_suffix(".new-task.png")))
+    dlg.reject()
+    QTest.qWait(160)
+    report["checks"].append("schedule-switch-persist-context-edit")
 
 
 def check_package(report_path: str) -> int:

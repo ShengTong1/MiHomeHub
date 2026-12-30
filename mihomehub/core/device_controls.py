@@ -103,10 +103,7 @@ def prune_tray_selection(devices):
     selected = tray_store.load()
     if not excluded.intersection(selected):
         return
-    order = tray_store.load_order()
     tray_store.save([did for did in selected if did not in excluded])
-    tray_store.save_order([item for item in order
-        if item['type'] != 'device' or item['id'] not in excluded])
 
 
 def light_property_kind(name):

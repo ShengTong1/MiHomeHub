@@ -12,7 +12,7 @@ MiHomeHub 是开源免费的第三方米家 Windows 桌面客户端。可以在�
 
 摄像头预览支持兼容设备的实时画面和鼠标拖动云台，不要求电脑与摄像头处于同一个局域网。点击主窗口右下角的键盘按钮，或在托盘快捷窗口底部输入“关闭显示器挂灯”，按回车执行。
 
-**A free, open-source Windows desktop client for Xiaomi Mi Home (Mijia).** Control devices, preview compatible cameras remotely and type Chinese commands in the main window or tray. Commands go to an online XiaoAI speaker by default. Turn off speaker execution in Settings to parse supported commands locally.
+**A free, open-source Windows desktop client for Xiaomi Mi Home (Mijia).** Control devices, preview compatible cameras remotely and type Chinese commands in the main window or tray. Commands go to the selected online XiaoAI speaker. One switch in Settings controls both text inputs.
 
 基于 [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows) 改进，延续 GPL-3.0-or-later 许可证并保留上游署名。MiHomeHub 与小米、米家官方没有隶属关系。
 
@@ -28,15 +28,15 @@ MiHomeHub 是开源免费的第三方米家 Windows 桌面客户端。可以在�
 
 ### 文字指令会发给小爱音箱吗？
 
-默认会。主窗口和托盘都把输入的文字发给在线小爱音箱，音箱可以出声回复。进入「设置 → 应用功能」选择音箱。首选音箱离线时会清除失效的选择，改用第一台在线音箱。没有在线音箱时主窗口会隐藏悬浮按钮。
+会。打开「设置 → 应用功能 → 语音控制悬浮按钮」后，主窗口和托盘都可输入文字，回车后原文会发给所选的小爱音箱，音箱可能出声回复。应用不采集麦克风。关闭开关会同时隐藏两个入口和默认音箱选项，设置即时保存。
 
-关闭「语音指令交给小爱音箱执行」后，指令只在本机解析，通过已登录的米家账号控制设备，仍需联网。两种模式都不采集麦克风。悬浮按钮可单独关闭，托盘仍可输入。应用功能开关即时保存。
+「默认音箱」按名称和房间选择，按账号记忆。首选离线时临时使用第一台在线音箱，没有在线音箱时暂停输入。旧版关闭音箱转发的用户需重新开启语音控制。
 
 「显示系统托盘图标」控制图标与快捷面板。开启后关闭主窗口会收至托盘，关闭后退出应用。开机自启动仅在 Windows 打包版可用。
 
 ### 电脑上可以定时开关设备吗？
 
-当前源码支持本地定时。打开主窗口右上角菜单中的“定时任务”，选择设备、开关动作、时间和重复方式。支持仅一次、每天、工作日（周一到周五）和自定义星期。新建时若指定分钟已经开始，将从下一个符合条件的日期执行。
+每行右侧开关可即时启停任务，右键或点击「⋯」可编辑、删除。打开主窗口右上角菜单中的“定时任务”，选择设备、开关动作、时间和重复方式。支持仅一次、每天、工作日（周一到周五）和自定义星期。新建时若指定分钟已经开始，将从下一个符合条件的日期执行。
 
 任务按电脑本地时间运行，请保持电脑唤醒、应用运行、账号登录且网络可用。最小化到托盘后仍可执行。错过指定分钟不会补发。定时记录按账号保存，不能同步到手机或网关。已发布版本的功能请以对应版本说明为准。
 
@@ -48,7 +48,7 @@ MiHomeHub 是开源免费的第三方米家 Windows 桌面客户端。可以在�
 
 网站提供[完整英文介绍](https://songmanual.github.io/MijiaDeck/en/)，程序界面目前主要为中文。macOS 版在计划中，尚无发布包。当前 Windows 包面向 Windows 10 1903+ / Windows 11 x64，不支持 Win7 / Win8。
 
-**English:** MiHomeHub is an unofficial Xiaomi Mi Home Windows desktop app, with no Android emulator required. It offers supported device controls, experimental remote camera previews and Chinese text commands via XiaoAI or local parsing from the system tray. Compatibility depends on the model, firmware and account permissions. The app UI is currently primarily Chinese; a macOS build is not available yet. See the [English website](https://songmanual.github.io/MijiaDeck/en/) and [compatibility records](docs/COMPATIBILITY.md).
+**English:** MiHomeHub is an unofficial Xiaomi Mi Home Windows desktop app, with no Android emulator required. It offers supported device controls, experimental remote camera previews and Chinese text commands via XiaoAI from the system tray. Compatibility depends on the model, firmware and account permissions. The app UI is currently primarily Chinese; a macOS build is not available yet. See the [English website](https://songmanual.github.io/MijiaDeck/en/) and [compatibility records](docs/COMPATIBILITY.md).
 
 ## 界面预览 / Screenshots
 
@@ -84,8 +84,7 @@ MiHomeHub 是开源免费的第三方米家 Windows 桌面客户端。可以在�
 - **房间导航**：横向滚动和拖动浏览房间；右侧列表可直接跳转，并显示对应设备数量。
 - **托盘快捷操作**：把常用设备放进托盘，不必每次打开主窗口；支持单列、双列和排序。
 - **可移动的托盘悬浮窗**：拖动顶部空白区调整位置，重启后记忆；托盘右键可还原窗口位置。
-- **语音控制的本地模式**支持“关闭显示器挂灯”“卧室台灯亮度调到60%”“台灯色温调到4000K”“彩灯调成蓝色”“空调调到26度”“净化器睡眠模式”等。可用参数由设备规格和账号权限决定。
-- **本地模式下的设备选择**以入口当前选定的家庭为范围。重名时主界面优先当前房间，仍有多个候选会提示补充名称。托盘可控制所选家庭内未固定到托盘的设备。
+- **语音控制**可从主窗口或托盘向在线小爱音箱发送文字。
 - **远程摄像头预览（实验性）**：在电脑上查看兼容米家摄像头的实时画面，拖动画面调整云台角度；支持画质切换、静音和全屏。v1.0.1 完整版随包提供传输组件和独立 Java 运行时，适配与来源说明见下文。
 - **适应日常使用的界面**：浅色、深色、跟随系统；四种主题色和自定义 HEX 色值；支持高 DPI 和界面缩放调整。
 - **清晰的状态反馈**：底栏显示当前版本；刷新设备时暂时切换为获取状态；支持退出登录。

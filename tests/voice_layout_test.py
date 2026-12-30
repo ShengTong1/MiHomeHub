@@ -46,7 +46,7 @@ class VoiceLayoutTest(unittest.TestCase):
         self.fab._edit.setText(' 挂灯亮度调到50% ')
         QTest.keyClick(self.fab._edit, Qt.Key_Return)
         QTest.qWait(240)
-        self.assertEqual(commands, ['挂灯亮度调到50%'])
+        self.assertEqual(commands, [' 挂灯亮度调到50% '])
         self.assertFalse(self.fab._panel.isVisible())
 
     def test_narrow_window_and_status_stay_beside_button(self):

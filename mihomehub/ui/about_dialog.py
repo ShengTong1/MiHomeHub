@@ -168,7 +168,7 @@ class AboutDialog(OverlayDialog):
         self._dep_label.setText(
             f'本项目基于 <a {link} href="{UPSTREAM_URL}">MiHome-Windows</a> 改进，'
             f'通过 <a {link} href="{MIJIA_API_URL}">mijiaAPI</a> 连接米家设备。'
-            "文字指令在本机解析，定时任务由本机调度。")
+            "文字指令交给在线小爱音箱执行，定时任务由本机调度。")
         self._dep_label.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 10pt;")
         btn_style = (

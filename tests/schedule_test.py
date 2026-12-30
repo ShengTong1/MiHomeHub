@@ -213,16 +213,27 @@ def test_manage_dialog(window):
             box.setChecked(i in (1, 3))
         dlg.save_btn.click()
         assert dlg.selected().days == (1, 3) and dlg.selected().time == "07:31"
-        dlg.toggle_btn.click()
+        dlg.tasks.itemWidget(dlg.tasks.currentItem()).switch.click()
         assert not dlg.selected().enabled
-        dlg.edit_btn.click()
+        assert not Scheduler(scheduler.path).rules[dlg.selected().id].enabled
+        from PySide6.QtWidgets import QMenu
+        dlg.tasks.itemWidget(dlg.tasks.currentItem()).more.click()
+        menu = QApplication.activePopupWidget()
+        assert isinstance(menu, QMenu)
+        assert [a.text() for a in menu.actions()] == ["启用", "编辑", "删除"]
+        menu.actions()[1].trigger()
+        menu.close()
         dlg.action.setCurrentIndex(1)
         dlg.save_btn.click()
         assert dlg.selected().action == "off" and not dlg.selected().enabled
-        dlg.toggle_btn.click()
+        dlg.tasks.itemWidget(dlg.tasks.currentItem()).switch.click()
         assert dlg.selected().enabled
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
-            dlg.delete_btn.click()
+            dlg._context_menu(dlg.tasks.visualItemRect(dlg.tasks.currentItem()).center())
+            menu = QApplication.activePopupWidget()
+            assert menu.actions()[0].text() == "停用"
+            menu.actions()[2].trigger()
+            menu.close()
         assert not Scheduler(scheduler.path).rules
     finally:
         dlg.close()
@@ -322,3 +333,26 @@ def test_packaged_migration_does_not_overwrite(scheduler, monkeypatch):
     dest.write_text("existing")
     _json_store._migrate_legacy_files()
     assert dest.read_text() == "existing" and source.exists()
+
+
+def test_schedule_rows_hide_did_toggle_target_and_rollback(window):
+    scheduler = window._schedules.scheduler
+    lamp = window._all_devices[0]
+    lamp.did = "123456789"
+    first, second = [Rule.create(lamp.did, t, "on") for t in ("06:30", "20:00")]
+    scheduler.put(first)
+    scheduler.put(second)
+    dlg = ScheduleDialog(scheduler, window._all_devices, window)
+    try:
+        assert lamp.did not in dlg.device.itemText(0)
+        assert lamp.did[-6:] not in dlg.tasks.item(1).toolTip()
+        dlg.tasks.itemWidget(dlg.tasks.item(1)).switch.click()
+        restored = Scheduler(scheduler.path)
+        assert restored.rules[first.id].enabled and not restored.rules[second.id].enabled
+        assert "已停用" in dlg.tasks.item(1).toolTip()
+        with patch.object(scheduler, "put", side_effect=OSError):
+            dlg.tasks.itemWidget(dlg.tasks.item(1)).switch.click()
+        assert not dlg.tasks.itemWidget(dlg.tasks.item(1)).switch.isChecked()
+        assert "保存失败" in dlg.message.text()
+    finally:
+        dlg.deleteLater()

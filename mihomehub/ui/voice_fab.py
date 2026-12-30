@@ -33,7 +33,7 @@ _SHADOW_PAD = 22
 BOTTOM_RESERVED_HEIGHT = 40
 
 # 占位提示全文（打字节奏与停留时长在 typewriter 模块统一定义）
-_HINT_FULL = "语音控制 · 输入“关闭显示器挂灯”，回车执行"
+_HINT_FULL = "小爱音箱 · 输入文字，回车发送"
 
 
 class VoiceFab(QWidget):
@@ -91,15 +91,6 @@ class VoiceFab(QWidget):
 
     # ---------- 展开/收起 ----------
 
-    def set_mode(self, speaker):
-        if getattr(self, "_speaker_mode", None) == speaker:
-            return
-        self._speaker_mode = speaker
-        self.collapse()
-        hint = "小爱同学 · 输入文字，回车发送" if speaker else "语音控制 · 本地模式，回车执行"
-        self._typewriter.set_text(hint)
-        self._ball.setToolTip(hint)
-
     def _toggle(self) -> None:
         if self._expanded:
             self.collapse()
@@ -137,8 +128,8 @@ class VoiceFab(QWidget):
     # ---------- 占位提示打字机（动画实现见 typewriter 模块） ----------
 
     def _emit(self) -> None:
-        text = self._edit.text().strip()
-        if not text:
+        text = self._edit.text()
+        if not text.strip() or not self.isEnabled():
             self._edit.setFocus()
             return
         self.collapse()

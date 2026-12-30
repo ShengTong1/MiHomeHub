@@ -150,7 +150,7 @@ def test_speaker_preference_instant_switches_and_offline_fallback(window):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     store._write_raw({"version": 1})
-    assert store.get_speaker_enabled()
+    assert store.get_voice_fab_enabled()
     window._logged_out = window._load_active = window._reconnecting = False
     first, other = window._all_devices = [
         DeviceInfo(did, "小爱", "xiaomi.WiFiSpeaker.test", "家", room, True)
@@ -177,24 +177,77 @@ def test_speaker_preference_instant_switches_and_offline_fallback(window):
             expected, "execute-text-directive", _in=["原文  123！", 0])
         window._service.read_metrics.assert_not_called()
         other.online = False
-    assert store.get_default_speaker_did() == ""
+    assert store.get_default_speaker_did() == "other"
     first.online = False
     window._update_voice_fab()
-    assert window._voice_fab.isHidden()
-    dialog._speaker_toggle.click()
-    assert not window._voice_fab.isHidden()
+    assert not window._voice_fab.isEnabled()
+    assert not hasattr(dialog, "_speaker_toggle")
+    dialog._voice_fab_toggle.click()
+    assert dialog._speaker_item.isHidden() and quick._voice_frame.isHidden()
     dialog.reject()
-    assert not store.get_speaker_enabled()
+    assert not store.get_voice_fab_enabled()
 
 
-def test_queued_speaker_directive_is_cancelled_on_mode_change(window):
-    from mihomehub.core.voice_command import CommandError
+def test_queued_speaker_directive_is_cancelled_when_disabled(window):
     window._logged_out = window._load_active = window._reconnecting = False
     window._all_devices = [DeviceInfo("s", "小爱", "xiaomi.wifispeaker.a", "家", "书房", True)]
-    store.set_speaker_enabled(True)
+    store.set_voice_fab_enabled(True)
     window._on_voice_command("模拟指令")
     job = window._jobs.submit.call_args
-    store.set_speaker_enabled(False)
-    with pytest.raises(CommandError):
+    store.set_voice_fab_enabled(False)
+    with pytest.raises(ValueError):
         job.args[0]()
     window._service.run_action.assert_not_called()
+
+
+def test_old_local_preference_needs_explicit_opt_in(window):
+    store._write_raw({"version": 1, "speaker_enabled": False, "voice_fab_enabled": True})
+    assert not store.get_voice_fab_enabled()
+    store.set_voice_fab_enabled(True)
+    assert store.get_voice_fab_enabled()
+    assert "speaker_enabled" not in store._read_raw()
+
+
+def test_editor_saves_once_merges_removals_and_reopens(window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from mihomehub.core import tray_store
+    window._logged_out = window._reconnecting = window._load_active = False
+    window._all_devices = [DeviceInfo(key, "灯", "test.light.a", key, "书房", True)
+                           for key in ("a", "b", "c")]
+    tray_store.save(["a", "missing"])
+    window._sync_access_ui()
+    window._update_tray_devices()
+    quick = window._tray._quick
+    quick.show_near_tray()
+    quick._set_home_filter("a")
+    quick._edit_btn.click()
+    editor = window._tray_manager
+    assert editor.parentWidget() is None and editor.windowFlags() & Qt.WindowStaysOnTopHint
+    assert editor._panel.graphicsEffect() is None
+    editor._checks["b"].click()
+    window.show_tray_manager()
+    assert window._tray_manager is editor
+    quick.remove_tray_item_requested.emit("device", "a")
+    window._set_device_tray_membership("c", True)
+    assert not editor._checks["a"].isChecked()
+    assert editor._checks["b"].isChecked() and editor._checks["c"].isChecked()
+    with patch.object(tray_store._json_store, "write_json", side_effect=OSError) as save:
+        editor._save_btn.click()
+        assert save.call_args.kwargs["strict"]
+        assert editor.isVisible() and "失败" in editor._subtitle.text()
+    assert tray_store.load() == ["missing", "c"]
+    quick._set_home_filter("a")
+    with patch.object(tray_store, "_write_raw", wraps=tray_store._write_raw) as save:
+        editor._save_btn.click()
+        QTest.qWait(180)
+        save.assert_called_once()
+    assert quick._filter_home is None and set(quick._sub_labels) == {"b", "c"}
+    assert tray_store.load() == ["b", "c", "missing"]
+    window.show_tray_manager()
+    editor = window._tray_manager
+    assert {did for did, btn in editor._checks.items() if btn.isChecked()} == {"b", "c"}
+    editor._checks["c"].click()
+    editor.reject()
+    QTest.qWait(150)
+    assert tray_store.contains("c")

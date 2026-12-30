@@ -15,7 +15,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from mihomehub.core.models import DeviceInfo
-from mihomehub.ui.main_window import MainWindow
 from mihomehub.ui.tray.quick_window import TrayQuickWindow
 
 
@@ -35,9 +34,13 @@ class TrayQuickBehaviourTest(unittest.TestCase):
         self.assertIn("2 if self._columns == 1 else 1", src)
 
     def test_tray_manager_is_non_modal(self):
-        src = inspect.getsource(MainWindow.show_tray_manager)
-        self.assertIn("WindowModality.NonModal", src)
-        self.assertNotIn("dlg.exec()", src)
+        from PySide6.QtCore import Qt
+        from mihomehub.ui.tray.manager_dialog import TrayManagerDialog
+        QApplication.instance() or QApplication([])
+        dlg = TrayManagerDialog([])
+        self.addCleanup(dlg.deleteLater)
+        self.assertEqual(dlg.windowModality(), Qt.NonModal)
+        self.assertFalse(dlg.isModal())
 
     def test_home_switch_keeps_top_edge_fixed(self):
         """切换家庭仅更新列表，保留指令条及标题位置。"""
@@ -114,7 +117,8 @@ class TrayQuickBehaviourTest(unittest.TestCase):
             tray_store.save(["plug"])
             q = TrayQuickWindow(SimpleNamespace(), jobs)
             self.addCleanup(q.deleteLater)
-            q.set_devices([DeviceInfo("plug", "插座", "test.plug.x", "家", "卧室", True)],
+            q.set_devices([DeviceInfo("plug", "插座", "test.plug.x", "家", "卧室", True),
+                           DeviceInfo("s", "小爱", "xiaomi.wifispeaker.a", "家", "卧室", True)],
                           {"plug": True})
             q.show_near_tray()
             app.processEvents()

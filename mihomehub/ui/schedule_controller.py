@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from mihomehub.core.device_controls import supports_card_power
 from mihomehub.core.jobs import PRIORITY_CONTROL
 from mihomehub.core.scheduler import Scheduler
-from mihomehub.core.voice_command import Command, execute_command
+from mihomehub.core.models import is_speaker
 from mihomehub.ui.toast import Toast
 
 
@@ -105,7 +105,20 @@ class ScheduleController(QObject):
                 raise ValueError("任务、设备或账号已变化")
             if datetime.now().replace(second=0, microsecond=0) != moment.replace(second=0, microsecond=0):
                 raise ValueError("已错过执行时间")
-            return execute_command(Command(device, "power", rule.action == "on"), service)
+            if is_speaker(device) or device.online is not True:
+                raise ValueError("该设备不可控制")
+            expected = rule.action == "on"
+            service.set_power_state(device.did, expected)
+            label = "开启" if expected else "关闭"
+            try:
+                actual = service.power_state(device.did)
+                if actual is not expected and device.online is True:
+                    actual = service.power_state(device.did)
+            except Exception:
+                actual = None
+            if actual is expected:
+                return f"已确认「{device.name}」{label}", actual
+            return f"已提交「{device.name}」{label}，状态尚未确认", None
 
         def done(result):
             message, state = result

@@ -18,7 +18,7 @@ class ElevationTest(unittest.TestCase):
     def test_manager_dialog_has_elevation(self):
         from mihomehub.ui.tray.manager_dialog import TrayManagerDialog
         self.assertEqual(TrayManagerDialog.PANEL_TONE, 1)
-        self.assertTrue(TrayManagerDialog.PANEL_SHADOW)
+        self.assertFalse(TrayManagerDialog.PANEL_SHADOW)
 
     def test_elevation_tones_are_layered(self):
         from mihomehub.ui.about_dialog import AboutDialog
