@@ -6,6 +6,7 @@ board_store 落到临时目录，验证默认值、取值范围钳制、设备/�
 """
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,7 +28,6 @@ class BoardStoreTest(unittest.TestCase):
 
     def test_defaults(self):
         self.assertFalse(board_store.get_enabled())
-        self.assertEqual(board_store.get_columns(), 3)
         self.assertAlmostEqual(board_store.get_opacity(), 0.92, places=2)
         self.assertFalse(board_store.get_topmost())
         self.assertFalse(board_store.get_collapsed())
@@ -36,11 +36,31 @@ class BoardStoreTest(unittest.TestCase):
         self.assertEqual(board_store.load_devices(), [])
         self.assertEqual(board_store.load_order(), [])
 
-    def test_columns_clamped(self):
-        board_store.set_columns(99)
-        self.assertEqual(board_store.get_columns(), 9)
-        board_store.set_columns(-5)
-        self.assertEqual(board_store.get_columns(), 1)
+    def test_legacy_layout_ignores_retired_settings(self):
+        from mihomehub.core import boards_store
+        path = Path(self._tmp.name) / 'board-layout.json'
+        path.write_text(json.dumps({
+            'version': 1,
+            'appearance': {'blur': True, 'bg': '#101010'},
+            'boards': [{'id': 'old', 'settings': {
+                'columns': 9, 'blur': True, 'icon_sizes': {'a': 44},
+                'devices': ['a'], 'width': 420,
+            }}],
+        }), encoding='utf8')
+        boards_store.invalidate()
+        try:
+            settings = boards_store.get('old')['settings']
+            self.assertTrue({'columns', 'icon_sizes', 'blur'}.isdisjoint(settings))
+            self.assertEqual(boards_store.get_appearance(), {'bg': '#101010'})
+            view = boards_store.BoardStoreView('old')
+            self.assertEqual(view.get_width(), 420)
+            self.assertEqual(view.load_devices(), ['a'])
+            view.set_radius(20)
+            saved = json.loads(path.read_text(encoding='utf8'))
+            self.assertNotIn('blur', saved['appearance'])
+            self.assertTrue({'columns', 'icon_sizes', 'blur'}.isdisjoint(saved['boards'][0]['settings']))
+        finally:
+            boards_store.invalidate()
 
     def test_opacity_clamped(self):
         board_store.set_opacity(5.0)

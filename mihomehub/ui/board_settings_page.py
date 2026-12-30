@@ -72,7 +72,6 @@ class BoardSettingsPage(QWidget):
     back_requested = Signal()
     enable_changed = Signal(bool)
     opacity_changed = Signal(float)
-    columns_changed = Signal(int)
     background_changed = Signal(object)
     topmost_changed = Signal(bool)
     locked_changed = Signal(bool)
@@ -80,9 +79,7 @@ class BoardSettingsPage(QWidget):
     radius_changed = Signal(int)
     accent_changed = Signal(object)
     snap_changed = Signal(bool)
-    blur_changed = Signal(bool)
     bgimage_changed = Signal(object)
-    icon_size_changed = Signal(str, int)
 
     def __init__(self, devices: list[DeviceInfo], parent=None):
         super().__init__(parent)
@@ -422,10 +419,6 @@ class BoardSettingsPage(QWidget):
         board_store.set_opacity(value / 100.0)
         self.opacity_changed.emit(value / 100.0)
 
-    def _on_columns(self, value: int) -> None:
-        board_store.set_columns(value)
-        self.columns_changed.emit(value)
-
     def _on_card_size(self, key: str) -> None:
         board_store.set_card_size(key)
         self._refresh_density_ui()
@@ -499,14 +492,6 @@ class BoardSettingsPage(QWidget):
     def _on_snap(self, checked: bool) -> None:
         board_store.set_snap(bool(checked))
         self.snap_changed.emit(bool(checked))
-
-    def _on_blur(self, checked: bool) -> None:
-        board_store.set_blur(bool(checked))
-        self.blur_changed.emit(bool(checked))
-
-    def _on_icon_size(self, did: str, value: int) -> None:
-        board_store.set_icon_size(did, value)
-        self.icon_size_changed.emit(did, value)
 
     def _choose_bg_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """外观设置全卡片共用回归测试（离屏）。
 
-改任意一张卡片的外观（背景/圆角/卡片尺寸/强调色/显示项/吸附/毛玻璃/
+改任意一张卡片的外观（背景/圆角/卡片尺寸/强调色/显示项/吸附/
 背景图），其它卡片经 BoardStoreView 读到的必须是同一个值。
 """
 import os
@@ -35,8 +35,6 @@ v1.set_card_size("compact") if "compact" in __import__(
 assert v2.get_card_size() == v1.get_card_size(), "卡片尺寸未共用"
 v1.set_accent("#ff8800")
 assert v2.get_accent() == "#ff8800", "强调色未共用"
-v1.set_blur(True)
-assert v2.get_blur() is True, "毛玻璃未共用"
 v1.set_show_metric(False)
 assert v2.get_show_metric() is False, "显示项未共用"
 v1.set_snap(False)

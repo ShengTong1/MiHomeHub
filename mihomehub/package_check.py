@@ -52,7 +52,7 @@ def check_login(report_path):
     return 0 if report['ok'] else 1
 
 
-def check_startup(entrypoint, report_path, *, upgrade=False):
+def check_startup(entrypoint, report_path, *, upgrade=False, board=False):
     """Run the real main-window/event-loop path with no account or cloud jobs."""
     from contextlib import ExitStack
     from tempfile import TemporaryDirectory
@@ -89,8 +89,10 @@ def check_startup(entrypoint, report_path, *, upgrade=False):
                           checks=['windowed-entrypoint', 'main-window-startup', 'qt-event-loop'])
             if upgrade:
                 report['checks'].append('upgrade-first-launch-visible-with-saved-tray-start')
+            if board:
+                _check_board_windows(application, window, Path(report_path), report)
         except Exception as error:
-            report['error'] = f'{type(error).__name__}: {error}'
+            report.update(ok=False, error=f'{type(error).__name__}: {error}')
         finally:
             window._force_quit = True
             application.quit()
@@ -105,6 +107,8 @@ def check_startup(entrypoint, report_path, *, upgrade=False):
             stack.enter_context(patch('mihomehub.core.availability.NetworkMonitor.check_now'))
             settings_store.set_check_update_enabled(False)
             settings_store.set_start_minimized(upgrade)
+            if board:
+                settings_store.set_tray_intro_seen(True)
             if upgrade:
                 settings_store.set_tray_intro_seen(True)
                 settings_store.mark_version_started('1.0.2')
@@ -113,6 +117,57 @@ def check_startup(entrypoint, report_path, *, upgrade=False):
         report.update(ok=False, error=f'{type(error).__name__}: {error}')
     Path(report_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     return 0 if report['ok'] else 1
+
+
+def _check_board_windows(application, window, report_path, report):
+    """Render the actual desktop window and open its settings with synthetic devices."""
+    from PySide6.QtWidgets import QLabel, QPushButton
+    from mihomehub.core import board_store, boards_store
+    from mihomehub.core.models import DeviceInfo
+
+    names = ("桌面显示器挂灯", "米家智能温湿度计3／客厅北窗",
+             "Living room Display Light — USB-C #02",
+             "DeskLamp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "灯", "<RGB>& 台灯（备用） ①")
+    devices = [DeviceInfo(f"sample-{i}", name, "yeelink.light.lamp1", "模拟家庭", "书房", True)
+               for i, name in enumerate(names)]
+    board_id = boards_store.default_board()["id"]
+    boards_store.BoardStoreView(board_id).save_devices([device.did for device in devices])
+    board_store.set_enabled(True)
+    boards_store.set_enabled(board_id, True)
+    window._all_devices = devices
+    window._known_power.update({device.did: True for device in devices[::2]})
+    window._metrics.update({devices[1].did: "23.5°C  45%"})
+    window._update_board_devices()
+    window.show_board(raise_to_front=True)
+    application.processEvents()
+    board = window._board_host.board(board_id)
+    if not board.isVisible():
+        raise RuntimeError("Desktop board was not displayed")
+    for device in devices:
+        name = board._cards[device.did]._name
+        layout = name._layout
+        if layout.text() != device.name or not layout.lineCount():
+            raise RuntimeError(f"Incomplete desktop device name: {device.name}")
+        last = layout.lineAt(layout.lineCount() - 1)
+        if last.textStart() + last.textLength() != len(device.name.encode('utf-16-le')) // 2:
+            raise RuntimeError(f"Incomplete desktop device name: {device.name}")
+        if last.y() + last.height() > name.height():
+            raise RuntimeError(f"Clipped desktop device name: {device.name}")
+    if not board.grab().save(str(report_path.with_suffix('.board.png'))):
+        raise RuntimeError("Could not save desktop board screenshot")
+    board._settings_btn.click()
+    application.processEvents()
+    dialog = window._board_dialogs[(board_id, 1)]
+    labels = [widget.text() for cls in (QLabel, QPushButton) for widget in dialog.findChildren(cls)]
+    for label in ("单排最多设备卡片数", "设备图标大小", "毛玻璃"):
+        if any(label in text for text in labels):
+            raise RuntimeError(f"Retired desktop board setting: {label}")
+    if not dialog.isVisible() or not dialog.grab().save(str(report_path.with_suffix('.settings.png'))):
+        raise RuntimeError("Could not capture desktop board settings")
+    report['checks'].extend(('full-desktop-device-names', 'desktop-board-settings'))
+    report['device_pixel_ratio'] = board.devicePixelRatioF()
+    dialog.close()
+    board.close()
 
 
 def check_package(report_path: str) -> int:

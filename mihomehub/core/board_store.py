@@ -11,7 +11,6 @@ Board 是"常驻抬眼即用"，两者设备诉求不同（Board 放常开的灯
 持久化字段：
     enabled  是否启用桌面卡片（开启即启动时显示，关闭则整块不出现）
     devices  设备 did 列表，顺序即展示顺序
-    columns  单排最多放几张设备卡片（1–9）
     opacity  窗口透明度（0.30–1.00，拖动滑块时实时写入）
     geom     窗口位置与宽高，恢复上次摆放
     collapsed 折叠为细横条的开关
@@ -29,9 +28,9 @@ _VERSION = 2
 _FILENAME = "board.json"
 
 _OPACITY_MIN, _OPACITY_MAX = 0.30, 1.00
-_COLUMN_MIN, _COLUMN_MAX = 1, 9
 # 只接受 #rrggbb：写盘的值一律来自取色器或预设色板，格式不对按"跟随主题"处理
 _BG_PATTERN = re.compile(r"^#[0-9a-fA-F]{6}$")
+_RETIRED_KEYS = ("columns", "icon_sizes", "blur")
 _CARD_SIZES = ("compact", "standard", "large")
 _RADIUS_MIN, _RADIUS_MAX = 8, 24
 def _empty() -> dict:
@@ -42,9 +41,7 @@ def _empty() -> dict:
         # 两者叠在一起时"勾了自动显示却关不掉"这类歧义都从这里来。
         "enabled": False,
         "devices": [],
-        "columns": 3,
-        # 手动拖动调整的宽度（None = 按列数自动计算）。用户拖动边缘改宽后
-        # 列数随宽度自适应，不再依赖固定列数。
+        # 手动拖动调整的宽度（None = 使用默认宽度）。
         "width": None,
         "opacity": 0.92,
         "geom": None,   # [x, y, w, h]
@@ -66,10 +63,8 @@ def _empty() -> dict:
         "radius": 14,
         # 强调色 None = 跟随米家绿主题；否则 "#rrggbb"
         "accent": None,
-        # 背景图绝对路径；None = 纯色/磨砂
+        # 背景图绝对路径；None = 纯色
         "bg_image": None,
-        # 磨砂（Win10/11 亚克力）；系统不支持时自动回退纯色
-        "blur": True,
         # 卡片副标题逐项显隐
         "show_room": True,
         "show_metric": True,
@@ -79,8 +74,6 @@ def _empty() -> dict:
         "room": None,
         # 贴边吸附（拖动到屏幕边缘时自动吸附）
         "snap": True,
-        # 每台设备在卡片卡片里自己的图标大小（px）。缺省 30，范围 20..44。
-        "icon_sizes": {},
     }
 
 
@@ -95,6 +88,8 @@ def _read_raw() -> dict:
     if not isinstance(devices, list) or not all(isinstance(d, str) for d in devices):
         return _empty()
     _migrate_legacy_flags(raw)
+    for key in _RETIRED_KEYS:
+        raw.pop(key, None)
     for k, v in _empty().items():
         raw.setdefault(k, v)
     # 旧版本只做一次写回：之后文件里已经是 _VERSION，读路径不会再落盘
@@ -147,27 +142,6 @@ def save_devices(dids: list[str]) -> None:
             seen.add(s)
             uniq.append(s)
     raw["devices"] = uniq
-    _write_raw(raw)
-
-
-def get_columns() -> int:
-    """单排最多放几张卡片，仅认 1–9，其余值回退 3。"""
-    try:
-        value = int(_read_raw().get("columns", 3))
-    except (TypeError, ValueError):
-        return 3
-    return value if _COLUMN_MIN <= value <= _COLUMN_MAX else 3
-
-
-def set_columns(value: int) -> None:
-    raw = _read_raw()
-    try:
-        v = int(value)
-    except (TypeError, ValueError):
-        v = 3
-    raw["columns"] = min(max(v, _COLUMN_MIN), _COLUMN_MAX)
-    # 一旦显式选列数，就取消手动定宽（两者互斥，列数优先）
-    raw["width"] = None
     _write_raw(raw)
 
 
@@ -388,35 +362,6 @@ def set_card_size(value: str) -> None:
     _write_raw(raw)
 
 
-_ICON_MIN, _ICON_MAX = 20, 44
-
-
-def get_icon_size(did: str, default: int = 30) -> int:
-    """返回某台设备单独的图标像素尺寸；未设置时返回 default。"""
-    sizes = _read_raw().get("icon_sizes")
-    if not isinstance(sizes, dict):
-        return default
-    try:
-        v = int(sizes.get(str(did), default))
-    except (TypeError, ValueError):
-        return default
-    return min(max(v, _ICON_MIN), _ICON_MAX)
-
-
-def set_icon_size(did: str, value: int) -> None:
-    """保存单台设备的图标尺寸；键是 did，避免同类设备互相覆盖。"""
-    raw = _read_raw()
-    sizes = raw.get("icon_sizes")
-    if not isinstance(sizes, dict):
-        sizes = {}
-    try:
-        sizes[str(did)] = min(max(int(value), _ICON_MIN), _ICON_MAX)
-    except (TypeError, ValueError):
-        return
-    raw["icon_sizes"] = sizes
-    _write_raw(raw)
-
-
 def get_radius() -> int:
     try:
         v = int(_read_raw().get("radius", 14))
@@ -473,14 +418,6 @@ def _set_bool(key: str, value: bool) -> None:
     raw = _read_raw()
     raw[key] = bool(value)
     _write_raw(raw)
-
-
-def get_blur() -> bool:
-    return _get_bool("blur", True)
-
-
-def set_blur(value: bool) -> None:
-    _set_bool("blur", value)
 
 
 def get_show_room() -> bool:

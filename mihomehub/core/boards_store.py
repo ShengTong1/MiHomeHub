@@ -25,9 +25,9 @@ MAX_DEVICES_PER_BOARD = 40
 _cache: dict = {"data": None}
 
 # 全部卡片共用的外观键：任何一张卡片的外观设置页改动，所有卡片同步生效。
-# 设备清单 / 顺序 / 列数 / 透明度 / 置顶 / 锁定 / 图标尺寸仍是板级。
+# 设备清单 / 顺序 / 透明度 / 置顶 / 锁定仍是板级。
 _SHARED_APPEARANCE_KEYS = (
-    "bg", "bg_image", "blur", "radius", "accent", "card_size",
+    "bg", "bg_image", "radius", "accent", "card_size",
     "show_room", "show_metric", "show_status", "snap",
 )
 
@@ -42,7 +42,7 @@ def _validate_appearance(key: str, value):
         return False, None
     if key == "bg_image":
         return True, value if value is None else str(value)
-    if key in ("blur", "snap", "show_room", "show_metric", "show_status"):
+    if key in ("snap", "show_room", "show_metric", "show_status"):
         return True, bool(value)
     if key == "radius":
         try:
@@ -90,9 +90,6 @@ def _normalize_appearance(raw, boards: list[dict]) -> dict:
 def _default_settings() -> dict:
     s = dict(board_store._empty())
     s.pop("version", None)
-    # 新卡片默认采用不透明圆角面板。Windows 的毛玻璃扩展按矩形窗口
-    # 合成，在透明角部会露出黑色直角；用户可在外观设置中主动开启。
-    s["blur"] = False
     return s
 
 
@@ -145,6 +142,8 @@ def _normalize(raw: dict) -> dict:
             continue
         s = _default_settings()
         s.update(copy.deepcopy(b.get("settings") or {}))
+        for key in board_store._RETIRED_KEYS:
+            s.pop(key, None)
         boards.append({
             "id": str(b.get("id") or f"b_{uuid.uuid4().hex[:8]}"),
             "name": str(b.get("name") or f"桌面卡片{i + 1}"),
@@ -500,41 +499,7 @@ class BoardStoreView:
                               for o in order if isinstance(o, dict) and o.get("id")]
         save()
 
-    def get_icon_size(self, did: str, default: int = 30) -> int:
-        sizes = self._s().get("icon_sizes") or {}
-        try:
-            v = int(sizes.get(str(did), default))
-        except (TypeError, ValueError):
-            return default
-        return min(max(v, 20), 44)
-
-    def set_icon_size(self, did: str, value: int) -> None:
-        sizes = self._s().setdefault("icon_sizes", {})
-        try:
-            v = int(value)
-        except (TypeError, ValueError):
-            return
-        sizes[str(did)] = min(max(v, 20), 44)
-        save()
-
     # --- 列 / 尺寸 / 透明度 ---
-    def get_columns(self) -> int:
-        try:
-            v = int(self._s().get("columns", 3))
-        except (TypeError, ValueError):
-            return 3
-        return v if 1 <= v <= 9 else 3
-
-    def set_columns(self, value: int) -> None:
-        try:
-            v = int(value)
-        except (TypeError, ValueError):
-            v = 3
-        s = self._s()
-        s["columns"] = min(max(v, 1), 9)
-        s["width"] = None
-        save()
-
     def get_width(self) -> int | None:
         v = self._s().get("width")
         if v is None:
@@ -626,12 +591,6 @@ class BoardStoreView:
 
     def set_bg_image(self, path) -> None:
         set_appearance("bg_image", path)
-
-    def get_blur(self) -> bool:
-        return bool(self._shared("blur", True))
-
-    def set_blur(self, value: bool) -> None:
-        set_appearance("blur", bool(value))
 
     def get_radius(self) -> int:
         try:

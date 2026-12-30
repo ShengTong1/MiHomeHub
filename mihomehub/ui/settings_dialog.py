@@ -603,7 +603,6 @@ class SettingsDialog(OverlayDialog):
             'content_changed': '_on_board_content_changed',
             'enable_changed': '_on_board_enable_changed',
             'opacity_changed': '_on_board_opacity_preview',
-            'columns_changed': '_on_board_columns_preview',
             'background_changed': '_on_board_background_preview',
             'topmost_changed': '_on_board_topmost_preview',
             'locked_changed': '_on_board_lock_preview',
@@ -611,9 +610,7 @@ class SettingsDialog(OverlayDialog):
             'radius_changed': '_on_board_radius_preview',
             'accent_changed': '_on_board_accent_preview',
             'snap_changed': '_on_board_snap_preview',
-            'blur_changed': '_on_board_blur_preview',
             'bgimage_changed': '_on_board_bgimage_preview',
-            'icon_size_changed': '_on_board_icon_size_preview',
         }
         for signal_name, method_name in mapping.items():
             signal = getattr(page, signal_name, None)

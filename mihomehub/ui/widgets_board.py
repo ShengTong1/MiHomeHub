@@ -12,13 +12,13 @@
     自由摆放   顶部拖拽区拖动窗口，位置与尺寸落盘恢复
     透明度     0.30–1.00 无级调节，鼠标悬停时自动恢复不透明便于读取
     一键收起   折叠为一条 32px 细横条，每台设备一个状态点，点一下展开
-    列数       单排最多 1–9 张卡片，改动即时重排
 
 卡片只承载「电源开关」这一条最快路径（与托盘快捷行同款）：名称 +
 房间/温湿度副标题 + 圆形电源钮；点击卡片本体打开完整详情面板。
 """
 
 import re
+from math import ceil
 
 from mihomehub.core.device_controls import presence_label
 from PySide6.QtCore import (
@@ -44,6 +44,8 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QTextLayout,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QFrame,
@@ -69,10 +71,7 @@ from mihomehub.ui.power_button import PowerButton
 from mihomehub.ui.si_theme import SiColors
 
 # 卡片与窗口的尺寸基准
-# 卡片最小宽度：168 下设备名可占两行完整显示（不再频繁省略），
-# 单排 9 张也不至于铺满两屏；_CARD_HEIGHT 同步加高以容纳两行名称
-_CARD_MIN_WIDTH = 168
-_CARD_HEIGHT = 70
+_DEFAULT_COLUMNS = 3
 _COLLAPSE_HEIGHT = 32
 # 悬停恢复不透明 / 移开回落的过渡时长：太短像瞬变，太长显得拖沓
 _OPACITY_FADE_MS = 180
@@ -81,6 +80,8 @@ _MARGIN = 12          # 根面板左右留白
 # 会在单排时变成一条"空行"（用户实测截图反馈），与行间距对齐即可
 _BOTTOM_PAD = 8
 _GRID_SPACING = 8
+_SCROLLBAR_WIDTH = 6
+_GRID_INSETS = 2 * _MARGIN + 2 + _SCROLLBAR_WIDTH  # 面板边框和纵向滚动条
 _DRAG_HANDLE_HEIGHT = 22
 # 判定"拖动"而非"点击"的位移阈值（像素）：太小会误判抖动，太大拖不动
 _DRAG_THRESHOLD = 5
@@ -432,7 +433,7 @@ class _AggregateBar(QWidget):
 class _PanelFrame(QFrame):
     """卡片底板：支持圆角裁切的背景图 + 圆角描边。
 
-    背景图为空时退回普通 QFrame（样式表负责纯色/磨砂底色）。
+    背景图为空时退回普通 QFrame（样式表负责纯色底色）。
     """
 
     def __init__(self, parent=None):
@@ -516,8 +517,7 @@ class WidgetsBoard(QWidget):
         self._order: list[dict] = self._store.load_order()
         # 锁定：隐藏标题栏 + 禁止拖动 + 形态固定（解锁靠悬停浮锁/右键/托盘）
         self._locked: bool = self._store.get_locked()
-        self._columns: int = self._store.get_columns()
-        # 手动拖边定宽（None = 按列数自适应）；手动定宽时列数随宽度派生
+        # 手动拖边定宽（None = 使用默认宽度）；列数随宽度调整
         self._manual_width: int | None = self._store.get_width()
         self._opacity: float = self._store.get_opacity()
         # 背景色：None = 跟随主题；否则是用户挑的固定色
@@ -537,13 +537,6 @@ class WidgetsBoard(QWidget):
         self._card_size: str = self._store.get_card_size()
         self._radius: int = self._store.get_radius()
         self._accent: str | None = self._store.get_accent()
-        self._blur: bool = self._store.get_blur()
-        # 修复旧版本创建的空白新卡片：它们继承了毛玻璃默认值，Windows
-        # 会把 DWM 模糊绘制成矩形并在圆角外露黑。首次加载时关闭该默认值；
-        # 用户之后仍可在外观设置里重新开启。
-        if self.board_id and self.board_id != "default" and not self._dids and self._blur:
-            self._blur = False
-            self._store.set_blur(False)
         self._bg_image: str | None = self._store.get_bg_image()
         self._snap_enabled: bool = self._store.get_snap()
         self._show_room: bool = self._store.get_show_room()
@@ -711,7 +704,7 @@ class WidgetsBoard(QWidget):
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setStyleSheet(
             "QScrollArea { background: transparent; border: none; }"
-            "QScrollBar:vertical { background: transparent; width: 6px; margin: 0 2px 0 0; }"
+            f"QScrollBar:vertical {{ background: transparent; width: {_SCROLLBAR_WIDTH}px; margin: 0 2px 0 0; }}"
             f"QScrollBar::handle:vertical {{ background: {self._palette.scrollbar};"
             " border-radius: 3px; min-height: 30px; }"
             f"QScrollBar::handle:vertical:hover {{ background: {self._palette.scrollbar_hover}; }}"
@@ -914,9 +907,7 @@ class WidgetsBoard(QWidget):
     def _board_width(self) -> int:
         """按列数算卡片区总宽：卡片下限宽 + 间距 + 边距。
 
-        9 列在窄屏上会宽出桌面（窗口跑出屏幕就再也点不到），这里按屏幕
-        可用宽度收住——卡片本身是可压缩的，收窄后自动均分。用户手动拖动
-        边缘改宽后以手动宽度为准，同样受屏幕可用宽度钳制。
+        默认容纳三列，手动改宽后按实际空间排版。
         """
         screen = QGuiApplication.primaryScreen()
         max_w = None
@@ -926,35 +917,31 @@ class WidgetsBoard(QWidget):
             width = int(self._manual_width)
             if max_w is not None:
                 width = min(width, max_w)
-            return max(220, width)
+            return max(220, self.card_width() + _GRID_INSETS, width)
         # 单列与多列统一卡宽：单列再收窄会让窗口忽宽忽窄，卡片内容
         # 的最小宽也会反过来把窗口顶大（见 _rebuild 里的 setMinimumSize）
         unit = self.card_width()
-        inner = unit * self._columns + _GRID_SPACING * (self._columns - 1)
-        width = inner + _MARGIN * 2
+        inner = unit * _DEFAULT_COLUMNS + _GRID_SPACING * (_DEFAULT_COLUMNS - 1)
+        width = inner + _GRID_INSETS
         if max_w is not None:
             width = min(width, max_w)
         return width
 
     def _grid_columns(self) -> int:
-        """实际排版列数：手动定宽时按当前宽度自适应，否则用固定列数。
-
-        自动定宽时列数来自管理对话框（self._columns）；用户拖动边缘改宽
-        后按可用宽度反推列数，实现"越宽一排放越多"的自适应。
-        """
-        width = self._manual_width if self._manual_width is not None else self._board_width()
-        usable = max(self.card_width(), int(width) - _MARGIN * 2)
+        """按窗口可用宽度决定列数。"""
+        width = self._board_width()
+        usable = max(self.card_width(), width - _GRID_INSETS)
         # 向下取整：四舍五入会在临界宽度多算一列，固定宽卡片直接被窗口裁掉
         cols = int((usable + _GRID_SPACING) // (self.card_width() + _GRID_SPACING))
-        # 每行列数完全由当前可用宽度决定：拖动窗口变宽自动多放，变窄自动
-        # 减少。self._columns 只用于“自动首选宽度”时决定初始窗口占几列，
-        # 不再作为排版上限，否则用户把卡片拉宽后会被旧的 3 列设置卡住。
         return min(max(int(cols), 1), 9)
 
     def _natural_height(self) -> int:
         """按当前行数算出的完整内容高度（不含用户手动高度）。"""
-        rows = max(1, -(-len(self._content_items()) // max(1, self._grid_columns())))
-        body = rows * self.card_height() + (rows - 1) * _GRID_SPACING
+        columns = self._grid_columns()
+        cards = list(getattr(self, "_cards", {}).values())
+        row_heights = [max(card.minimumHeight() for card in cards[i:i + columns])
+                       for i in range(0, len(cards), columns)] or [self.card_height()]
+        body = sum(row_heights) + (len(row_heights) - 1) * _GRID_SPACING
         # 上边距 8 + 标题栏（锁定后隐藏，22px + 间距 6）+ 下边距 6
         head = 8 + (0 if self._locked else _DRAG_HANDLE_HEIGHT + 6) + _BOTTOM_PAD
         return head + body + 2 + 1
@@ -984,13 +971,11 @@ class WidgetsBoard(QWidget):
 
     # 卡片密度三档：(卡高, 卡最小宽, 名称字号, 垂直内边距)
     _CARD_PRESETS = {
-        # 固定槽位宽度要能容纳「米家智能温湿度计3」这类 8–9 个汉字，
-        # 否则默认两行折行会像“名字被截断”；图标尺寸仍可单独调。
         # compact 卡高必须装下 名称行(~16px)+间距+MetricLine(房间行+胶囊
         # ≈39px)：54px 时胶囊行被卡片裁掉一半，读数只见上半截。
         "compact": (68, 172, 9, 4),
         "standard": (80, 176, 10, 8),
-    "large": (96, 196, 10, 12),
+        "large": (96, 196, 10, 12),
     }
 
     def card_height(self) -> int:
@@ -1002,10 +987,6 @@ class WidgetsBoard(QWidget):
     def card_width(self) -> int:
         """卡片固定宽度：不随窗口拉伸，列数按窗口宽度自适应。"""
         return max(self.card_min_width(), 148)
-
-    def icon_size_for(self, did: str) -> int:
-        """单台设备图标尺寸；用户没改过时用 30px。"""
-        return self._store.get_icon_size(did, 30)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802
         """卡片右键菜单：改名 / 编辑设备 / 外观 / 删除。"""
@@ -1048,11 +1029,6 @@ class WidgetsBoard(QWidget):
         bar_title = getattr(self, "_bar_title", None)
         if bar_title is not None:
             bar_title.setText(self._board_name)
-
-    def set_device_icon_size(self, did: str, px: int) -> None:
-        card = getattr(self, "_cards", {}).get(did)
-        if card is not None and hasattr(card, "set_icon_size"):
-            card.set_icon_size(px)
 
     def set_device_icon(self, model: str, path) -> None:
         """产品图下载完成后回填所有同型号卡片卡（与主界面一致）。"""
@@ -1164,12 +1140,6 @@ class WidgetsBoard(QWidget):
         if persist:
             self._store.set_snap(self._snap_enabled)
 
-    def set_blur(self, enabled: bool, *, persist: bool = True) -> None:
-        self._blur = bool(enabled)
-        if persist:
-            self._store.set_blur(self._blur)
-        self._apply_blur()
-
     def set_bg_image(self, path: str | None, *, persist: bool = True) -> None:
         self._bg_image = path or None
         if persist:
@@ -1186,45 +1156,6 @@ class WidgetsBoard(QWidget):
         else:
             root.set_bg_pixmap(None)
         self._apply_styles()
-
-    def _apply_blur(self) -> None:
-        """Win11 亚克力毛玻璃；非 Windows 或 24H2 以下不可用时静默回退纯色。"""
-        try:
-            import ctypes
-            from ctypes import wintypes
-            hwnd = int(self.winId())
-
-            class ACCENTPOLICY(ctypes.Structure):
-                _fields_ = [("AccentState", ctypes.c_int),
-                            ("AccentFlags", ctypes.c_int),
-                            ("GradientColor", ctypes.c_uint),
-                            ("AnimationId", ctypes.c_int)]
-
-            class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
-                _fields_ = [("Attribute", ctypes.c_int),
-                            ("Data", ctypes.POINTER(ACCENTPOLICY)),
-                            ("SizeOfData", ctypes.c_size_t)]
-
-            accent = ACCENTPOLICY()
-            # 3 = ACCENT_ENABLE_BLURBEHIND, 4 = ACRYLICBLURBEHIND
-            # Win11 24H2 上 acrylic(4) 首次合成会黑闪一帧，改用
-            # blurbehind(3)：视觉接近，且不会黑屏
-            accent.AccentState = 3 if self._blur else 0
-            accent.AccentFlags = 2
-            # AABBGGRR：淡白蒙层，配合窗口自身透明度
-            accent.GradientColor = 0x33FFFFFF
-            data = WINDOWCOMPOSITIONATTRIBDATA()
-            data.Attribute = 19  # WCA_ACCENT_POLICY
-            data.Data = ctypes.pointer(accent)
-            data.SizeOfData = ctypes.sizeof(accent)
-            user32 = ctypes.windll.user32
-            setattr_fn = getattr(user32, "SetWindowCompositionAttribute", None)
-            if setattr_fn is None:
-                return
-            setattr_fn(wintypes.HWND(hwnd), ctypes.byref(data))
-        except Exception:
-            # 任何平台/权限问题都只是少了磨砂，不影响功能
-            return
 
     def _make_filter_button(self, kind: str) -> QPushButton:
         btn = QPushButton(kind, self._handle)
@@ -1455,7 +1386,7 @@ class WidgetsBoard(QWidget):
         if scroll is not None:
             scroll.setStyleSheet(
                 "QScrollArea { background: transparent; border: none; }"
-                "QScrollBar:vertical { background: transparent; width: 6px;"
+                f"QScrollBar:vertical {{ background: transparent; width: {_SCROLLBAR_WIDTH}px;"
                 " margin: 0 2px 0 0; }"
                 f"QScrollBar::handle:vertical {{ background: {p.scrollbar};"
                 " border-radius: 3px; min-height: 30px; }"
@@ -2155,6 +2086,7 @@ class WidgetsBoard(QWidget):
     def _refresh_subtitles(self) -> None:
         """按当前设备/读数重算所有卡片副标题（房间 | 外显 | 状态，按开关）。"""
         lookup = {d.did: d for d in self._devices}
+        height_changed = False
         for did, card in getattr(self, "_cards", {}).items():
             dev = lookup.get(did)
             if dev is None:
@@ -2162,22 +2094,12 @@ class WidgetsBoard(QWidget):
             card.set_subtitle(card._sub_text(dev, self._metrics.get(did)))
             known = self._known_power.get(did)
             if getattr(card, "_power_btn", None) is not None:
-                card.set_power_state(known)
+                height_changed |= card.set_power_state(known)
+        if height_changed and self._manual_height is None:
+            self._fit_after_rebuild()
 
     def showEvent(self, event) -> None:  # noqa: N802
-        # 先套用磨砂再显示：等 show 之后再调用，窗口会先以纯黑底合成
-        # 一帧，就是用户看到的「黑闪一下」。
-        if self._blur:
-            try:
-                self.winId()
-                self._apply_blur()
-            except Exception:
-                pass
-        # 无边框 + 半透明窗口首次合成会先出一帧纯黑（DWM 还没拿到内容
-        # alpha）。以前把不透明度压到 0 再淡入来藏黑帧，但一旦淡入动画
-        # 被系统节流/打断，窗口就永久停在 0 透明度 = 完全看不见（用户反馈
-        # 「卡片一直无法显示」）。改为显示前直接设成目标透明度，黑帧靠上面
-        # 的「先套磨砂再显示」消除，绝不会因为动画没跑而隐身。
+        # 首次显示直接使用目标面板透明度，避免依赖后台动画。
         self._stop_opacity_anim()
         # 同样改用底色 alpha 表达透明度，窗口本身保持不透明
         self._paint_alpha = float(self._opacity)
@@ -2256,7 +2178,7 @@ class WidgetsBoard(QWidget):
 
     def _rebuild(self) -> None:
         self._destroy_grid()
-        # 每次重建都读最新清单：管理对话框保存或改列数后，内存里的
+        # 每次重建都读最新清单：管理对话框保存后，内存里的
         # _dids 可能是旧的，只有读盘才不会用过期清单排版
         self._dids = self._store.load_devices()
         self._order = self._store.load_order()
@@ -2417,7 +2339,8 @@ class WidgetsBoard(QWidget):
         """把窗口宽度改为用户拖出的宽度，并按新宽度自适应列数。"""
         screen = QGuiApplication.primaryScreen()
         max_w = max(220, screen.availableGeometry().width() - 16) if screen else 4000
-        width = int(min(max(int(width), 220), max_w))
+        min_w = max(220, self.card_width() + _GRID_INSETS)
+        width = min(max(int(width), min_w), max_w)
         old_cols = self._grid_columns()
         self._manual_width = width
         new_cols = self._grid_columns()
@@ -2506,26 +2429,6 @@ class WidgetsBoard(QWidget):
                 self._list_lay.takeAt(i)
                 break
 
-    def set_columns(self, value: int) -> None:
-        """设定单排最多放几张卡片（1–9），越界值落库时钳制。"""
-        self._columns = min(max(int(value), 1), 9)
-        # 选固定列数即退出"手动定宽"模式
-        self._manual_width = None
-        self._store.set_width(None)
-        self._store.set_columns(self._columns)
-        if self._collapsed:
-            # 折叠态宽度锚定展开宽度：改列数时横条要跟着变，
-            # 否则管理窗里调完列数、收起后宽度还对不上。
-            # resize 前先清掉旧状态行（其 minimumWidth 会顶大 resize）
-            self._clear_dots()
-            self.resize(self._board_width(), _COLLAPSE_HEIGHT)
-            self._sync_dots()
-            return
-        self._rebuild()
-
-    def columns(self) -> int:
-        return self._columns
-
     # ---------- 交互 ----------
 
     def _toggle_power(self, did: str, btn) -> None:
@@ -2600,10 +2503,13 @@ class WidgetsBoard(QWidget):
         if self._collapsed:
             self._sync_dots()
             return
+        height_changed = False
         for did, state in states.items():
             card = getattr(self, "_cards", {}).get(did)
             if card is not None and shiboken6.isValid(card):
-                card.set_power_state(state)
+                height_changed |= card.set_power_state(state)
+        if height_changed and self._manual_height is None:
+            self._fit_after_rebuild()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         """标题行 / 面板空白 / 折叠横条的统一鼠标处理。
@@ -3093,15 +2999,14 @@ class _DeviceGlyph(QWidget):
         "curtain": "mdi.blinds",
         "camera": "mdi.cctv",
     }
-    _PIX_CACHE: dict[tuple[str, str, int, float], QPixmap] = {}
+    _ICON_CACHE: dict[tuple[str, str], QIcon] = {}
     _FIXED_PX = 30
 
-    def __init__(self, board: "WidgetsBoard", device: DeviceInfo, parent=None,
-                 px: int | None = None):
+    def __init__(self, board: "WidgetsBoard", device: DeviceInfo, parent=None):
         super().__init__(parent)
         self._board = board
         self._device = device
-        self._px = self._FIXED_PX if px is None else max(16, min(int(px), 80))
+        self._px = self._FIXED_PX
         self.setFixedSize(self._px, self._px)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._icon_name = next(
@@ -3135,15 +3040,6 @@ class _DeviceGlyph(QWidget):
         except Exception:
             return
 
-    def set_icon_px(self, px: int) -> None:
-        """外观设置里拖动图标尺寸滑条时实时调整本卡图标。"""
-        px = max(16, min(int(px), 80))
-        if px == self._px:
-            return
-        self._px = px
-        self.setFixedSize(px, px)
-        self.update()
-
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -3163,16 +3059,54 @@ class _DeviceGlyph(QWidget):
             return
         tint = SiColors.THEME_DIM if self._device.online else self._board.palette.offline_sub
         icon_px = max(16, int(round(self._px * 0.72)))
-        key = (self._icon_name, str(tint), icon_px, round(self.devicePixelRatioF(), 2))
-        pixmap = self._PIX_CACHE.get(key)
-        if pixmap is None:
-            pixmap = qta.icon(self._icon_name, color=tint).pixmap(icon_px, icon_px)
-            if len(self._PIX_CACHE) > 128:
-                self._PIX_CACHE.clear()
-            self._PIX_CACHE[key] = pixmap
-        painter.drawPixmap((self._px - pixmap.width()) // 2,
-                           (self._px - pixmap.height()) // 2, pixmap)
+        key = (self._icon_name, str(tint))
+        icon = self._ICON_CACHE.get(key)
+        if icon is None:
+            icon = qta.icon(self._icon_name, color=tint)
+            if len(self._ICON_CACHE) > 128:
+                self._ICON_CACHE.clear()
+            self._ICON_CACHE[key] = icon
+        inset = (self._px - icon_px) // 2
+        icon.paint(painter, inset, inset, icon_px, icon_px)
         painter.end()
+
+
+class _BoardDeviceName(QWidget):
+    """用同一份文本版式计算高度并绘制完整设备名。"""
+
+    def __init__(self, text: str, point_size: int):
+        super().__init__()
+        self.setAccessibleName(text)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        font = QFont("Microsoft YaHei UI", point_size, QFont.Weight.DemiBold)
+        text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\u2028")
+        self._layout = QTextLayout(text, font, self)
+        self._layout.setCacheEnabled(True)
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self._layout.setTextOption(option)
+        self._ink = QColor()
+
+    def wrap_to(self, width: int) -> None:
+        self._layout.beginLayout()
+        height = 0
+        while (line := self._layout.createLine()).isValid():
+            line.setLineWidth(max(1, width))
+            line.setPosition(QPointF(0, height))
+            height += ceil(line.height())
+        self._layout.endLayout()
+        self.setFixedHeight(height)
+        self.update()
+
+    def set_ink(self, color: str) -> None:
+        self._ink = QColor(color)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setPen(self._ink)
+        self._layout.draw(painter, QPointF())
 
 
 class _BoardCard(QFrame):
@@ -3190,54 +3124,48 @@ class _BoardCard(QFrame):
         self._online = dev.online
         self.setObjectName("boardCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFixedHeight(board.card_height())
         self.setFixedWidth(board.card_width())
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._drop_target = False
 
-        lay = QHBoxLayout(self)
-        _pad = board.card_pad_v()
-        lay.setContentsMargins(6, _pad, 6, _pad)
-        lay.setSpacing(7)
+        self._layout = QHBoxLayout(self)
+        pad = board.card_pad_v()
+        self._layout.setContentsMargins(6, pad, 6, pad)
+        self._layout.setSpacing(7)
 
-        self._glyph = _DeviceGlyph(board, dev, px=board.icon_size_for(dev.did))
-        lay.addWidget(self._glyph, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._glyph = _DeviceGlyph(board, dev)
+        self._layout.addWidget(self._glyph, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        text_col = QVBoxLayout()
-        text_col.setSpacing(2)
-        self._name = QLabel()
-        self._name.setFont(QFont("Microsoft YaHei UI", board.card_name_pt(),
-                                 QFont.Weight.DemiBold))
-        # 名称由 _update_elided_name 折成两行（自带换行），这里关闭自动换行
-        self._name.setWordWrap(False)
-        self._name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        _room = f" · {dev.room_name}" if dev.room_name and dev.room_name not in (dev.name or "") else ""
-        _tip = f"{dev.name}{_room} · {presence_label(dev.online)}"
-        self._name.setToolTip(_tip)
-        self.setToolTip(_tip)
+        self._text_col = QVBoxLayout()
+        self._text_col.setSpacing(2)
+        self._text_col.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self._name = _BoardDeviceName(dev.name or "", board.card_name_pt())
         self._sub = _MetricLine(board)
         self.set_subtitle(self._sub_text(dev, board._metrics.get(dev.did)))
-        text_col.addWidget(self._name)
-        text_col.addWidget(self._sub)
-        lay.addLayout(text_col, stretch=1)
+        self._text_col.addWidget(self._name)
+        self._text_col.addWidget(self._sub)
+        self._layout.addLayout(self._text_col, stretch=1)
 
-        self._update_elided_name()
-        self.retheme()
-        self._layout = lay
         self._power_btn = self._make_power_btn(power)
-        # 构造时布局还没分配宽度（QLabel 默认 100px），等首轮布局完成
-        # 再按真实宽度折一次，否则长名字会一直按错误宽度排版。
-        QTimer.singleShot(0, self, self._update_elided_name)
+        self._layout_name()
+        self.retheme()
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
-        """宽度可压缩到 0：卡片宽度由窗口列宽决定，不该反过来钳制窗口。
-
-        名称/副标题标签虽然是 Ignored 策略，但 QLabel 的 minimumSizeHint
-        仍是文字宽度，长副标题（如「卧室 | 21.8°C 67%」）会把卡片最小宽
-        撑大，单列时窗口就缩不回目标宽度。
-        """
-        return QSize(0, self._board.card_height())
+    def _layout_name(self) -> bool:
+        margins = self._layout.contentsMargins()
+        width = self.width() - margins.left() - margins.right()
+        width -= self._glyph.width() + self._layout.spacing()
+        if self._power_btn is not None and not self._power_btn.isHidden():
+            width -= self._power_btn.width() + self._layout.spacing()
+        else:
+            # 右上角状态点及光晕占据名称列的右侧。
+            width -= 14
+        self._name.wrap_to(width)
+        content_height = self._name.height() + self._text_col.spacing() + self._sub.height()
+        height = max(self._board.card_height(), margins.top() + margins.bottom() + content_height)
+        changed = height != self.minimumHeight()
+        self.setMinimumHeight(height)
+        return changed
 
     def _make_power_btn(self, power: bool | None):
         """电源钮在探测确认设备有可写开关属性后才创建并插入布局。
@@ -3250,28 +3178,11 @@ class _BoardCard(QFrame):
         btn = PowerButton(28, icon_size=22)
         btn.set_state(power)
         btn.set_online(self._online)
+        btn.setVisible(bool(self._online))
         btn.clicked.connect(
             lambda _checked=False, d=self._did, b=btn: self._board._toggle_power(d, b))
         self._layout.addWidget(btn)
         return btn
-
-    def _update_elided_name(self) -> None:
-        """名称单行省略：卡片高度固定，避免两行把副标题挤出可视区。"""
-        text = self._device.name or ""
-        fm = self._name.fontMetrics()
-        # 右侧留 14px 给右上角在线状态点（cx=width-14, r≈5），否则长名
-        # 的最后一个字会压在状态点上（「米家智能温湿度计3」实拍可见）。
-        avail = max(self._name.width() - 14, 40)
-        self._name.setText(
-            fm.elidedText(text, Qt.TextElideMode.ElideRight, avail) if text else "")
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._update_elided_name()
-
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        QTimer.singleShot(0, self, self._update_elided_name)
 
     def _sub_text(self, dev: DeviceInfo, metrics: str | None) -> str:
         """副标题按「房间 / 外显 / 在线状态」开关拼装，空格与分隔符随组合变化。"""
@@ -3292,20 +3203,17 @@ class _BoardCard(QFrame):
             full += f"\n{text}"
         self.setToolTip(full)
 
-    def set_power_state(self, state: bool | None) -> None:
+    def set_power_state(self, state: bool | None) -> bool:
         if self._power_btn is None:
             if state is None:
-                return
+                return False
             self._power_btn = self._make_power_btn(state)
-            return
+            return self._layout_name()
+        visible = state is not None and bool(self._online)
+        visibility_changed = visible == self._power_btn.isHidden()
         self._power_btn.set_state(state)
-        self._power_btn.setVisible(state is not None and bool(self._online))
-
-    def set_icon_size(self, px: int) -> None:
-        self._glyph.set_icon_px(px)
-        # 图标变宽/变窄会改变名称可用宽度，但卡片本身尺寸不变，
-        # 不会触发 resizeEvent，这里主动重排一次名称。
-        QTimer.singleShot(0, self, self._update_elided_name)
+        self._power_btn.setVisible(visible)
+        return visibility_changed and self._layout_name()
 
     def set_drop_target(self, active: bool) -> None:
         if self._drop_target != active:
@@ -3322,7 +3230,7 @@ class _BoardCard(QFrame):
             f"QFrame#boardCard:hover {{ background: {p.card_hover};"
             f" border-color: {p.card_border_hover}; }}")
         color = p.text_primary if self._online else p.offline_text
-        self._name.setStyleSheet(f"color: {color}; background: transparent;")
+        self._name.set_ink(color)
         self._sub.update()
         # 构造期在电源钮创建之前也会调 retheme，故用 getattr 兜底
         power_btn = getattr(self, "_power_btn", None)

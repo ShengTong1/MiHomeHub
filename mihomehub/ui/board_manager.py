@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MiHome-Windows: 米家设备的 Windows 桌面控制端
 # Copyright (C) 2026 MiHome-Windows contributors
-"""桌面卡片的管理对话框：勾选设备 + 列数 / 透明度 / 背景色 / 置顶。
+"""桌面卡片的管理对话框：勾选设备与设置卡片外观。
 
 设备页只列设备，顶部按关键字与房间两个条件筛选；
 房间选项带家庭名前缀以区分不同家庭的同名房间。
@@ -9,7 +9,7 @@
 本窗只决定"卡片上放哪些"，**不提供排序**：顺序直接在卡片面板上按住卡片
 拖动调整。两个地方都能排序必然互相覆盖，留一个入口最不容易出错。
 
-透明度、列数、背景色、置顶都是**拖动/点击即生效**（所见即所得），点「取消」
+透明度等外观设置都是**拖动/点击即生效**（所见即所得），点「取消」
 也会保留这些调整；点「保存」只决定设备清单是否写入。
 """
 
@@ -46,7 +46,6 @@ from mihomehub.ui.si_theme import (
     secondary_button_qss,
 )
 
-_COL_MIN, _COL_MAX = 1, 6
 _OPACITY_MIN, _OPACITY_MAX = 30, 100  # 滑块刻度用整数百分比
 
 # 预设底色：黑 / 深灰 / 石墨 / 白 / 米白 / 墨蓝。
@@ -64,11 +63,10 @@ _SWATCH = 26  # 色块边长
 
 class BoardManagerDialog(OverlayDialog):
     PANEL_TONE = 2
-    """卡片设备管理：勾选 + 拖拽排序 + 每行列数 + 透明度 + 背景色 + 置顶。"""
+    """桌面卡片的设备清单与外观设置。"""
 
     # 实时预览：拖动/点击过程中直接改 Board 窗口
     opacity_preview = Signal(float)
-    columns_preview = Signal(int)
     # None = 跟随主题；其它为 "#rrggbb"
     background_preview = Signal(object)
     topmost_preview = Signal(bool)
@@ -79,9 +77,7 @@ class BoardManagerDialog(OverlayDialog):
     accent_preview = Signal(object)      # None=米家绿；否则 "#rrggbb"
     fields_preview = Signal(dict)        # {"room":bool,"metric":bool,"status":bool}
     snap_preview = Signal(bool)
-    blur_preview = Signal(bool)
     bgimage_preview = Signal(object)     # None=无背景图；否则路径
-    icon_size_preview = Signal(str, int)  # did, px
 
     def __init__(self, devices: list[DeviceInfo], parent=None, initial_page: int = 0,
                  store=None, board_id: str | None = None, title: str | None = None):
@@ -89,9 +85,6 @@ class BoardManagerDialog(OverlayDialog):
         super().__init__(parent, overlay=False)
         self._store = store if store is not None else board_store
         self.board_id = board_id
-        # 外观页的「设备图标大小」滑块按设备逐个写设置；没有这份列表时
-        # 滑块初值恒为 30、拖动也不落盘
-        self._all_devices: list[DeviceInfo] = list(devices)
         # 设备 / 外观拆成两个独立窗口：一个窗口只做一件事，不再用页签互相切换
         self._page = 1 if initial_page else 0
         self.setWindowTitle("桌面卡片设置" if not title else str(title))
@@ -101,12 +94,9 @@ class BoardManagerDialog(OverlayDialog):
         self._card_size: str = self._store.get_card_size()
         self._radius: int = self._store.get_radius()
         self._accent: str | None = self._store.get_accent()
-        self._blur: bool = self._store.get_blur()
         self._show_room = self._store.get_show_room()
         self._show_metric = self._store.get_show_metric()
         self._show_status = self._store.get_show_status()
-        # 先建空的勾选/行表：列数分区在设备列表之前构建，其提示文案
-        # 需要按已勾选数量计算，构造期必须能安全查空表
         self._checks: dict[str, QPushButton] = {}
         self._rows: dict[str, QWidget] = {}
         # 设备页展示顺序，保存时按它输出
@@ -153,8 +143,6 @@ class BoardManagerDialog(OverlayDialog):
         lay.addWidget(self._stack, stretch=1)
 
         self._fill_device_rows(devices)
-        # 行已建好，重算列数提示（构造期构建列数分区时列表还是空的）
-        self._refresh_columns_ui()
 
         lay.addWidget(self._make_button_row())
 
@@ -254,12 +242,10 @@ class BoardManagerDialog(OverlayDialog):
         box = QVBoxLayout(inner)
         box.setContentsMargins(0, 0, 8, 0)
         box.setSpacing(10)
-        box.addWidget(self._make_columns_section())
         box.addWidget(self._make_density_section())
         box.addWidget(self._make_fields_section())
-        box.addWidget(self._make_icon_section())
         box.addWidget(self._make_opacity_section())
-        box.addWidget(self._make_glass_section())
+        box.addWidget(self._make_radius_section())
         # 本页所有改动都即时生效，容易让人以为要按「保存」——
         # 一句话说清「保存」只管设备清单
         self._style_hint = QLabel("以上改动点击即生效，无需点「保存」；「保存」只保存卡片内容")
@@ -344,8 +330,6 @@ class BoardManagerDialog(OverlayDialog):
         btn.setChecked(checked)
         # 文字必须随勾选态同步：QSS 只管背景色，固定文字会绿底加号/暗底对勾
         btn.toggled.connect(lambda c, b=btn: b.setText("✓" if c else "+"))
-        # 勾选数量变了，「N 项 → M 行」的提示要跟着变
-        btn.toggled.connect(lambda _c: self._refresh_columns_ui())
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setStyleSheet(check_toggle_qss(28))
         self._checks[key] = btn
@@ -370,41 +354,6 @@ class BoardManagerDialog(OverlayDialog):
         row._is_offline = not dev.online
         self._list_lay.addWidget(row)
 
-    def _make_icon_section(self) -> QWidget:
-        """设备图标大小：统一作用于卡片内全部设备，实时预览并持久化。"""
-        frame, box = self._make_section_box()
-        title = QLabel("设备图标大小")
-        title.setStyleSheet(
-            f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-weight: 600;")
-        box.addWidget(title)
-        row = QHBoxLayout()
-        slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(20, 44)
-        devices = getattr(self, "_all_devices", None) or getattr(self, "_devices", []) or []
-        first = devices[0].did if devices else None
-        slider.setValue(self._store.get_icon_size(first, 30) if first else 30)
-        value_label = QLabel(f"{slider.value()} px")
-        value_label.setStyleSheet(
-            f"color: {SiColors.TEXT_SECONDARY}; background: transparent;")
-        def _apply(v: int) -> None:
-            value_label.setText(f"{v} px")
-            for dev in (getattr(self, "_all_devices", None) or getattr(self, "_devices", []) or []):
-                self._on_icon_size_changed(dev.did, v)
-        slider.valueChanged.connect(_apply)
-        row.addWidget(slider, stretch=1)
-        row.addWidget(value_label)
-        box.addLayout(row)
-        hint = QLabel("图标与卡片槽位固定，拖动卡片边缘只会改变每行显示几个。")
-        hint.setWordWrap(True)
-        hint.setStyleSheet(
-            f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
-        box.addWidget(hint)
-        return frame
-
-    def _on_icon_size_changed(self, did: str, value: int) -> None:
-        self._store.set_icon_size(did, value)
-        self.icon_size_preview.emit(did, value)
-
     def _apply_device_filter(self, text: str) -> None:
         """设备页：关键字与房间两个条件取交集，只隐藏行、不动勾选状态。"""
         self._filter_rows(self._device_keys, text, use_room=True)
@@ -422,74 +371,7 @@ class BoardManagerDialog(OverlayDialog):
                 visible = getattr(row, "_room_key", None) == room
             row.setVisible(visible)
 
-    # ---------- 列数与透明度 ----------
-
-    def _make_columns_section(self) -> QWidget:
-        """单排最多几张卡片：分段按钮组（1–9），选中即预览。"""
-        box = QFrame()
-        box.setObjectName("boardSection")
-        box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        box.setStyleSheet(
-            f"QFrame#boardSection {{ background: {SiColors.CARD};"
-            f" border: 1px solid {SiColors.LINE}; border-radius: 10px; }}")
-        lay = QVBoxLayout(box)
-        lay.setContentsMargins(12, 8, 12, 10)
-        lay.setSpacing(6)
-        # 标题行右侧放「N 项 → M 行」：按钮行占满宽度，提示放同一行会挤断
-        title_row = QHBoxLayout()
-        title_row.setSpacing(6)
-        title = QLabel("单排最多设备卡片数")
-        title.setStyleSheet(
-            f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 9pt;")
-        title_row.addWidget(title)
-        title_row.addStretch(1)
-        self._columns_hint = QLabel()
-        self._columns_hint.setStyleSheet(
-            f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
-        title_row.addWidget(self._columns_hint)
-        lay.addLayout(title_row)
-        row = QHBoxLayout()
-        # 9 个按钮要塞进 304px 的可用宽：28px 按钮 + 3px 间距 = 276px
-        row.setSpacing(3)
-        self._col_buttons: list[QPushButton] = []
-        self._columns = self._store.get_columns()
-        for n in range(_COL_MIN, _COL_MAX + 1):
-            btn = QPushButton(str(n))
-            btn.setFixedSize(28, 26)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _c=False, v=n: self._set_columns(v))
-            self._col_buttons.append(btn)
-            row.addWidget(btn)
-        row.addStretch(1)
-        lay.addLayout(row)
-        self._refresh_columns_ui()
-        return box
-
-    def _set_columns(self, value: int) -> None:
-        self._columns = value
-        self._store.set_columns(value)
-        self._refresh_columns_ui()
-        self.columns_preview.emit(self._columns)
-
-    def _refresh_columns_ui(self) -> None:
-        # 注意：非 f-string 的字面段里不能写 {{ }}，否则样式表括号不配平
-        active = (
-            f"QPushButton {{ background: {SiColors.THEME};"
-            f" border: 1px solid {SiColors.THEME}; border-radius: 8px;"
-            f" color: {SiColors.ON_THEME_TEXT}; font-weight: 600; }}")
-        idle = (
-            f"QPushButton {{ background: {SiColors.CTRL_BG};"
-            f" border: 1px solid {SiColors.CTRL_BORDER}; border-radius: 8px;"
-            f" color: {SiColors.TEXT_PRIMARY}; }}"
-            f"QPushButton:hover {{ background: {SiColors.CTRL_BG_HOVER}; }}")
-        for i, btn in enumerate(self._col_buttons):
-            btn.setStyleSheet(active if i + _COL_MIN == self._columns else idle)
-        n = len(self.selected_dids())
-        if n == 0:
-            self._columns_hint.setText("尚未添加内容")
-        else:
-            rows = -(-n // max(1, self._columns))
-            self._columns_hint.setText(f"{n} 项 → {rows} 行")
+    # ---------- 透明度 ----------
 
     def _make_opacity_section(self) -> QWidget:
         """透明度：滑块拖动即实时改 Board 窗口（所见即所得）。"""
@@ -525,7 +407,7 @@ class BoardManagerDialog(OverlayDialog):
 
     def _on_opacity_changed(self, value: int) -> None:
         self._refresh_opacity_hint(value)
-        # 落盘由对话框负责（与列数一致），预览信号只驱动卡片窗口，
+        # 落盘由对话框负责，预览信号只驱动卡片窗口，
         # 这样即使卡片创建失败/已隐藏，透明度的设置也不会丢
         self._store.set_opacity(value / 100.0)
         self.opacity_preview.emit(value / 100.0)
@@ -537,10 +419,7 @@ class BoardManagerDialog(OverlayDialog):
     def opacity(self) -> float:
         return self._opacity_slider.value() / 100.0
 
-    def columns(self) -> int:
-        return self._columns
-
-    # ---------- 卡片尺寸 / 字段显隐 / 玻璃质感 / 自由度 ----------
+    # ---------- 卡片尺寸 / 字段显隐 / 外观 ----------
 
     def _make_density_section(self) -> QWidget:
         box, lay = self._make_section_box()
@@ -617,7 +496,7 @@ class BoardManagerDialog(OverlayDialog):
         self._store.set_show_status(self._show_status)
         self.fields_preview.emit(state)
 
-    def _make_glass_section(self) -> QWidget:
+    def _make_radius_section(self) -> QWidget:
         box, lay = self._make_section_box()
         head = QHBoxLayout()
         title = QLabel("外观")
@@ -636,16 +515,6 @@ class BoardManagerDialog(OverlayDialog):
         self._radius_slider.setCursor(Qt.CursorShape.PointingHandCursor)
         self._radius_slider.valueChanged.connect(self._on_radius_changed)
         lay.addWidget(self._radius_slider)
-        # 毛玻璃开关：此前 UI 在重构中丢失，_on_blur_toggled 引用的
-        # _blur_chip 从未被创建（死代码），功能在设置栏里凭空消失
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        self._blur_chip = self._make_text_chip("毛玻璃", "卡片底色毛玻璃模糊")
-        self._blur_chip.setChecked(self._blur)
-        self._blur_chip.clicked.connect(self._on_blur_toggled)
-        row.addWidget(self._blur_chip)
-        row.addStretch(1)
-        lay.addLayout(row)
         return box
 
     def _on_radius_changed(self, value: int) -> None:
@@ -654,15 +523,10 @@ class BoardManagerDialog(OverlayDialog):
         self._store.set_radius(value)
         self.radius_preview.emit(value)
 
-    def _on_blur_toggled(self) -> None:
-        self._blur = self._blur_chip.isChecked()
-        self._store.set_blur(self._blur)
-        self.blur_preview.emit(self._blur)
-
     # ---------- 背景色 ----------
 
     def _make_section_box(self) -> tuple[QFrame, QVBoxLayout]:
-        """分区外框（与列数/透明度两个分区同款），返回框与内部布局。"""
+        """分区外框（与其他外观分区同款），返回框与内部布局。"""
         box = QFrame()
         box.setObjectName("boardSection")
         box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -895,8 +759,7 @@ class BoardManagerDialog(OverlayDialog):
     def retheme(self) -> None:
         """主题切换：面板内所有内联样式都是构造期求值，须逐控件重设。
 
-        分组重设而非遍历 findChildren：勾选钮、列数钮、底部按钮三套
-        观感不同，统一套一种会把列数高亮和保存按钮刷错。
+        按各控件当前状态更新配色。
         """
         super().retheme()
         for row in self._rows.values():
@@ -907,8 +770,7 @@ class BoardManagerDialog(OverlayDialog):
         for btn in self._checks.values():
             btn.setText("✓" if btn.isChecked() else "+")
             btn.setStyleSheet(check_toggle_qss(28))
-        self._refresh_columns_ui()
-        for label in (self._columns_hint, self._opacity_hint,
+        for label in (self._opacity_hint,
                       getattr(self, "_bg_hint", None), self._style_hint):
             if label is None:
                 continue

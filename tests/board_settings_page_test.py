@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""桌面卡片设置页回归测试：三档背景色、强调色、设备图标行不撑宽。"""
+"""桌面卡片设置页回归测试：三档背景色、强调色、长设备名不撑宽。"""
 import os
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')

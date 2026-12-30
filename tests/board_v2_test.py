@@ -27,7 +27,6 @@ class BoardStoreV2Test(unittest.TestCase):
         self.assertEqual(board_store.get_radius(), 14)
         self.assertIsNone(board_store.get_accent())
         self.assertIsNone(board_store.get_bg_image())
-        self.assertTrue(board_store.get_blur())
         self.assertTrue(board_store.get_snap())
         self.assertTrue(board_store.get_show_room())
         self.assertTrue(board_store.get_show_metric())
@@ -69,11 +68,12 @@ class BoardStoreV2Test(unittest.TestCase):
         path = Path(self._tmp.name) / 'board.json'
         path.write_text(json.dumps({
             'version': 1, 'enabled': True, 'columns': 4, 'opacity': 0.8,
+            'icon_sizes': {'a': 44}, 'blur': True, 'width': 420,
             'topmost': True, 'bg': '#101010',
             'devices': ['a'], 'scenes': [], 'order': [],
         }), encoding='utf-8')
         self.assertTrue(board_store.get_enabled())
-        self.assertEqual(board_store.get_columns(), 4)
+        self.assertEqual(board_store.get_width(), 420)
         self.assertEqual(board_store.get_bg(), '#101010')
         self.assertEqual(board_store.load_devices(), ['a'])
         # v2 默认值补齐
@@ -81,12 +81,13 @@ class BoardStoreV2Test(unittest.TestCase):
         self.assertEqual(board_store.get_radius(), 14)
         raw = json.loads(path.read_text(encoding='utf-8'))
         self.assertEqual(raw['version'], 2)
+        self.assertTrue({'columns', 'icon_sizes', 'blur'}.isdisjoint(raw))
 
     def test_future_version_is_ignored_safely(self):
         path = Path(self._tmp.name) / 'board.json'
         path.write_text(json.dumps({'version': 99, 'columns': 7}), encoding='utf-8')
         # 不认识的新版本按默认值启动，且不会被写坏
-        self.assertEqual(board_store.get_columns(), 3)
+        self.assertIsNone(board_store.get_width())
         self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['version'], 99)
 
     def test_brand_prefix_is_localized(self):
@@ -153,11 +154,9 @@ class WidgetsBoardV2Test(unittest.TestCase):
         self.assertFalse(board_store.get_show_metric())
         self.assertFalse(board_store.get_show_status())
 
-    def test_snap_and_blur_toggle(self):
+    def test_snap_toggle(self):
         self.board.set_snap(False)
         self.assertFalse(board_store.get_snap())
-        self.board.set_blur(False)
-        self.assertFalse(board_store.get_blur())
 
     def test_filter_hides_devices(self):
         from mihomehub.core.models import DeviceInfo
@@ -202,21 +201,57 @@ class WidgetsBoardV2Test(unittest.TestCase):
                                      max(220, width) - 16 if width >= 236 else 220)
         self.board._manual_width = None
 
-    def test_long_name_breaks_into_at_most_two_balanced_lines(self):
+    def test_names_fit_each_density_with_and_without_power(self):
         from mihomehub.core.models import DeviceInfo
-        dev = DeviceInfo('d1', '米家显示器挂灯2', 'yeelink.light.lamp1', '我的家', '客厅', True)
-        board_store.save_devices(['d1'])
-        self.board.set_devices([dev], {})
-        card = self.board._cards['d1']
-        card._name.setFixedWidth(90)
-        card._update_elided_name()
-        label = card._name.text()
-        self.assertLessEqual(label.count('\n'), 1)
-        if '\n' in label:
-            first, second = label.split('\n')
-            self.assertGreater(len(first), 1)
-            self.assertGreater(len(second), 1)
 
+        names = [
+            "桌面显示器挂灯",
+            "米家智能温湿度计3／客厅北窗",
+            "Living room Display Lamp — USB-C #02",
+            "DeskLamp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+            "灯",
+            "<RGB>& 台灯（备用） ①",
+            "卧室 💡 e\u0301",
+        ]
+        devices = [DeviceInfo(str(i), name, 'yeelink.light.lamp1', '我的家', '客厅', True)
+                   for i, name in enumerate(names)]
+        board_store.save_devices([dev.did for dev in devices])
+        self.board.set_devices(devices, {})
+        self.board.set_metrics({'1': '23.5°C  45%'})
+        self.board.show()
+        for size in ('compact', 'standard', 'large'):
+            self.board.set_card_size(size, persist=False)
+            for width, columns in ((220, 1), (450, 2)):
+                self.board._set_manual_width(width)
+                self.board._relayout_grid()
+                self.assertEqual(self.board._grid_columns(), columns)
+                for power in (True, None):
+                    self.board.apply_power_states(dict.fromkeys((dev.did for dev in devices), power))
+                    self.app.processEvents()
+                    self.assertFalse(self.board.grab().isNull())
+                    for dev in devices:
+                        with self.subTest(size=size, columns=columns, power=power, name=dev.name):
+                            card = self.board._cards[dev.did]
+                            name_widget = card._name
+                            layout = name_widget._layout
+                            self.assertEqual(layout.text(), dev.name)
+                            self.assertEqual(name_widget.accessibleName(), dev.name)
+                            self.assertEqual(card._glyph.width(), 30)
+                            self.assertGreaterEqual(layout.lineCount(), 1)
+                            if dev.did == '3':
+                                self.assertGreater(layout.lineCount(), 2)
+                            last = layout.lineAt(layout.lineCount() - 1)
+                            self.assertEqual(last.textStart() + last.textLength(),
+                                             len(dev.name.encode('utf-16-le')) // 2)
+                            for i in range(layout.lineCount()):
+                                line = layout.lineAt(i)
+                                self.assertLessEqual(line.naturalTextWidth(), name_widget.width())
+                            self.assertLessEqual(last.y() + last.height(), name_widget.height())
+                            self.assertLess(name_widget.geometry().bottom(), card._sub.geometry().top())
+                            self.assertTrue(card.rect().contains(card._sub.geometry()))
+                    viewport = self.board._scroll.viewport()
+                    rightmost = max(card.geometry().right() for card in self.board._cards.values())
+                    self.assertLess(rightmost, viewport.width())
 
 class BoardManagerDialogV2Test(unittest.TestCase):
     @classmethod
@@ -250,12 +285,14 @@ class BoardManagerDialogV2Test(unittest.TestCase):
                      '_accent_auto', '_accent_custom'):
             self.assertFalse(hasattr(self.dlg, attr), attr)
 
-    def test_columns_max_is_six(self):
-        from mihomehub.ui import board_manager
-        self.assertEqual(board_manager._COL_MAX, 6)
-        self.assertEqual(len(self.dlg._columns_buttons)
-                         if hasattr(self.dlg, "_columns_buttons") else 6,
-                         6)
+    def test_removed_appearance_controls_are_absent(self):
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        texts = {widget.text() for cls in (QLabel, QPushButton)
+                 for widget in self.dlg.findChildren(cls)}
+        self.assertTrue({'单排最多设备卡片数', '设备图标大小', '毛玻璃'}.isdisjoint(texts))
+        for signal in ('columns_preview', 'icon_size_preview', 'blur_preview'):
+            self.assertFalse(hasattr(self.dlg, signal))
 
     def test_density_signal_and_persist(self):
         seen = []

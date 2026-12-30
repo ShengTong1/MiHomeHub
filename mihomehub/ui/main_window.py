@@ -113,7 +113,7 @@ _HTBOTTOMLEFT = 16
 _HTBOTTOMRIGHT = 17
 
 
-# 外观项（背景/圆角/卡片尺寸/强调色/显示项/吸附/毛玻璃/背景图）
+# 外观项（背景/圆角/卡片尺寸/强调色/显示项/吸附/背景图）
 # 全部卡片共用：预览与保存都广播到每张卡片窗口。
 # 列数/透明度/置顶/锁定/图标尺寸/设备清单仍是各卡片自己的，见上面的 _bind。
 #
@@ -128,7 +128,6 @@ _APPEARANCE_BINDINGS: tuple[tuple[str, object], ...] = (
     ("fields_preview", lambda w, d: w.set_field_visibility(
         room=d.get("room"), metric=d.get("metric"), status=d.get("status"))),
     ("snap_preview", lambda w, v: w.set_snap(v, persist=False)),
-    ("blur_preview", lambda w, v: w.set_blur(v, persist=False)),
     ("bgimage_preview", lambda w, v: w.set_bg_image(v, persist=False)),
 )
 
@@ -1473,7 +1472,6 @@ class MainWindow(QMainWindow):
         page.content_changed.connect(self._on_board_content_changed)
         page.enable_changed.connect(self._on_board_enable_changed)
         page.opacity_changed.connect(self._on_board_opacity_preview)
-        page.columns_changed.connect(self._on_board_columns_preview)
         page.background_changed.connect(self._on_board_background_preview)
         page.topmost_changed.connect(self._on_board_topmost_preview)
         page.locked_changed.connect(self._on_board_lock_preview)
@@ -1481,9 +1479,7 @@ class MainWindow(QMainWindow):
         page.radius_changed.connect(self._on_board_radius_preview)
         page.accent_changed.connect(self._on_board_accent_preview)
         page.snap_changed.connect(self._on_board_snap_preview)
-        page.blur_changed.connect(self._on_board_blur_preview)
         page.bgimage_changed.connect(self._on_board_bgimage_preview)
-        page.icon_size_changed.connect(self._on_board_icon_size_preview)
 
     def _on_board_content_changed(self) -> None:
         self._update_board_devices()
@@ -2839,9 +2835,9 @@ class MainWindow(QMainWindow):
         def _bind(signal, fn):
             signal.connect(lambda *a, b=board: fn(b, *a) if b is not None else None)
 
-        # 外观项（背景/圆角/卡片尺寸/强调色/显示项/吸附/毛玻璃/背景图）
+        # 外观项（背景/圆角/卡片尺寸/强调色/显示项/吸附/背景图）
         # 全部卡片共用：预览与保存广播到每张卡片窗口。
-        # 列数/透明度/置顶/锁定/图标尺寸/设备清单仍是各卡片自己的。
+        # 透明度/置顶/锁定/设备清单仍是各卡片自己的。
         _host = getattr(self, "_board_host", None)
 
         def _bind_all(signal, fn):
@@ -2857,10 +2853,8 @@ class MainWindow(QMainWindow):
 
         if board is not None:
             _bind(dlg.opacity_preview, lambda b, v: b.set_opacity(v, persist=False))
-            _bind(dlg.columns_preview, lambda b, v: b.set_columns(v))
             _bind(dlg.topmost_preview, lambda b, t: b.set_topmost(t))
             _bind(dlg.lock_preview, lambda b, l: b.set_locked(l))
-            _bind(dlg.icon_size_preview, lambda b, did, px: b.set_device_icon_size(did, px))
             for signal_name, apply_fn in _APPEARANCE_BINDINGS:
                 _bind_all(getattr(dlg, signal_name), apply_fn)
             for w in _host.instances() if _host is not None else []:
