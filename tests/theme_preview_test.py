@@ -91,6 +91,8 @@ def test_theme_change_keeps_grid_without_device_io(monkeypatch):
     ("light", "dark", None, "light"),
     ("dark", "light", None, "dark"),
     ("dark", "light", "#20242a", "dark"),
+    ("light", "dark", "#f5f2ec", "light"),
+    ("light", "dark", "#20242a", "light"),
 ])
 def test_saved_startup_theme_and_settings(monkeypatch, saved, system, background, expected):
     from mihomehub.core import settings_store, board_store
@@ -104,12 +106,33 @@ def test_saved_startup_theme_and_settings(monkeypatch, saved, system, background
     host = QWidget()
     dialog = SettingsDialog(host)
     assert dialog._pending_mode == saved
-    assert dialog._original_bg == (background if saved == "dark" else None)
+    assert dialog._original_bg == (
+        background if (saved, background) in {("dark", "#20242a"), ("light", "#f5f2ec")} else None
+    )
     system = "dark" if system == "light" else "light"
     controller._sync_system_theme()
     assert theme.current_theme() == (system if saved == "system" else saved)
     host.deleteLater()
     controller.deleteLater()
+
+
+def test_selecting_follow_theme_switches_legacy_fixed_mode_and_saves(monkeypatch, tmp_path):
+    from mihomehub.core import board_store, settings_store
+    monkeypatch.setenv("MIJIADECK_DATA_DIR", str(tmp_path))
+    settings_store.set_theme_mode("dark")
+    host = QWidget()
+    host.apply_app_bg = Mock()
+    dialog = SettingsDialog(host)
+    follow = dialog._bg_buttons[None]
+    assert not follow.isChecked()
+    follow.click()
+    assert follow.isChecked()
+    host.apply_app_bg.assert_called_once_with(None, mode="system")
+    assert settings_store.get_theme_mode() == "dark"
+    dialog._save_and_accept()
+    assert settings_store.get_theme_mode() == "system"
+    assert board_store.get_bg() is None
+    host.deleteLater()
 
 
 def test_unknown_qt_scheme_fallback(monkeypatch):

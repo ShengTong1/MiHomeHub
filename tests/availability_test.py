@@ -185,7 +185,29 @@ class AvailabilityTest(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(win._theme_ctrl.mode(), "system")
             self.assertEqual(si_theme.current_theme(), "light")
+            self.assertIsNone(si_theme.window_bg_override())
             self.assertEqual(win.grab().toImage().pixelColor(500, 18).name(), "#e9eff6")
+            win._tray._quick.deleteLater()
+            win.hide()
+            win.deleteLater()
+
+    def test_saved_custom_background_applies_on_first_show(self):
+        from mihomehub.core import board_store, settings_store
+        from mihomehub.ui import si_theme, theme_service
+        old = si_theme.current_theme(), si_theme.window_bg_override()
+        self.addCleanup(theme_service.apply_theme, old[0])
+        self.addCleanup(si_theme.set_window_bg_override, old[1])
+        self.addCleanup(settings_store.set_theme_mode, settings_store.get_theme_mode())
+        self.addCleanup(board_store.set_bg, board_store.get_bg())
+        settings_store.set_theme_mode("dark")
+        board_store.set_bg("#20242a")
+        with patch.object(theme_service, "_windows_app_theme", return_value="light"):
+            win = MainWindow()
+            win.show()
+            self.app.processEvents()
+            self.assertEqual(win._theme_ctrl.mode(), "dark")
+            self.assertEqual(si_theme.current_theme(), "dark")
+            self.assertEqual(si_theme.window_bg_override(), "#20242a")
             win._tray._quick.deleteLater()
             win.hide()
             win.deleteLater()

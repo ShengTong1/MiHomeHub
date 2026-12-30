@@ -91,26 +91,24 @@ img = win.grab().toImage()
 assert img.pixelColor(500, 18).name().upper() == "#E9EFF6"
 print("4b. 切回浅色 OK")
 
-# ---------- 5. 设置页：下拉预览 + 取消还原 ----------
+# ---------- 5. 设置页：底色预览 + 取消还原 ----------
 from mihomehub.ui.settings_dialog import SettingsDialog
 
 settings_store.set_theme_mode("dark")  # 恢复第 5 节依赖的 store 深色初始值
+win.apply_theme_mode("dark")
 
 dlg = SettingsDialog(win, devices=devs)
-assert dlg._theme_combo.currentText() == "深色模式"  # win 当前是 dark? 否——上面切回了 light
-# 修正：上面的 win 在 4b 切回了 light，但对话框读取的是 store（dark）。
-# store 与实际预览可能不同步是正常的：对话框以 store 为初始值。
-dlg._theme_combo.setCurrentText("浅色模式")
+dlg._bg_buttons["#20242A"].click()
+assert si_theme.current_theme() == "dark"
+dlg._bg_buttons["#F5F2EC"].click()
 assert dlg._pending_mode == "light"
 assert si_theme.current_theme() == "light"
-dlg._theme_combo.setCurrentText("深色模式")
-assert si_theme.current_theme() == "dark"
-# 取消 → 还原为打开前（store 里是 dark，无变化）
-dlg._pending_mode = "light"
 dlg.done(QDialog.DialogCode.Rejected)
 app.processEvents()
+assert si_theme.current_theme() == "dark"
+assert si_theme.window_bg_override() is None
 assert settings_store.get_theme_mode() == "dark"
-print("5. 设置下拉预览/取消还原 OK")
+print("5. 设置底色预览/取消还原 OK")
 
 # ---------- 6. 旧回归：对话框淡出关闭 ----------
 def run_dialog(dlg, name):

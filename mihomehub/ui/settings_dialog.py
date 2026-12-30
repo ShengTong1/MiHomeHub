@@ -33,14 +33,13 @@ from mihomehub.ui.si_theme import (
     _contrast,
     _luminance,
     apply_combo_qss,
+    background_mode,
+    compatible_background,
     themed_combo,
     themed_switch,
     themed_tab_button,
 )
 
-# 下拉文案 -> 设置值
-_THEME_MODE_LABELS = {"system": "跟随系统", "light": "浅色模式", "dark": "深色模式"}
-_THEME_LABEL_TO_MODE = {v: k for k, v in _THEME_MODE_LABELS.items()}
 def _chip_border() -> str:
     """预设色块描边色：深色主题下 LINE 与卡片几乎同色，改用半透明次级文字色，
     保证每个色块的 1px 描边都看得清（此前被误当成“边框显示不全”）。"""
@@ -249,25 +248,13 @@ class SettingsDialog(OverlayDialog):
         ])
 
     def _build_look_section(self) -> None:
-        """外观颜色（明暗模式 + 主题色 + 底色合并为一栏）。
-
-        原「外观模式」「背景颜色」两行并列，观感割裂，还可能配出深色+米白
-        的冲突组合。合并成一栏：先选明暗，再挑底色，并按明暗自动禁用不搭
-        的底色；底色仍统一作用于主窗口与桌面卡片。
-        """
+        """底色统一作用于主窗口与桌面卡片，主题色可独立选择。"""
         self._look_item, self._look_label, self._look_desc, look_row = self._make_item(
             "外观颜色",
             "浅底配浅色、深底配深色，也可填入自定义 HEX 底色")
         self._theme_item = self._bg_item = self._look_item
         self._theme_label = self._bg_label = self._look_label
         self._theme_desc = self._bg_desc = self._look_desc
-
-        look_box = QWidget()
-        look_v = QVBoxLayout(look_box)
-        look_v.setContentsMargins(0, 0, 0, 0)
-        look_v.setSpacing(8)
-
-        look_v.addWidget(self._build_mode_row())
 
         self._color_item, self._color_label, self._color_desc, color_row = self._make_item(
             "主题色", "为按钮、选中项和浮窗搭配统一色系，支持深浅模式")
@@ -277,29 +264,8 @@ class SettingsDialog(OverlayDialog):
         color_row.setSpacing(8)
         self._build_color_row(color_row)
 
-        look_v.addWidget(self._build_bg_row())
-        look_row.addWidget(look_box, 1)
+        look_row.addWidget(self._build_bg_row(), 1)
         self._refresh_bg_buttons()
-        self._update_bg_availability()
-
-    def _build_mode_row(self) -> QWidget:
-        """显示实际保存的配色模式，包括没有自定义底色的固定明暗模式。"""
-        self._original_mode = settings_store.get_theme_mode()
-        self._pending_mode = self._original_mode
-        self._theme_combo = themed_combo(
-            [_THEME_MODE_LABELS[m] for m in ("system", "light", "dark")],
-            current=_THEME_MODE_LABELS[self._pending_mode])
-        self._theme_combo.currentTextChanged.connect(self._on_theme_selected)
-
-        box = QWidget()
-        mode_row = QHBoxLayout(box)
-        mode_row.setContentsMargins(0, 0, 0, 0)
-        mode_row.setSpacing(8)
-        self._mode_tag = QLabel("明暗")
-        mode_row.addWidget(self._mode_tag)
-        mode_row.addWidget(self._theme_combo)
-        mode_row.addStretch(1)
-        return box
 
     def _build_color_row(self, color_row: QHBoxLayout) -> None:
         """主题色：预设色块 + 自定义色槽 + HEX 输入框。"""
@@ -353,7 +319,7 @@ class SettingsDialog(OverlayDialog):
         self._on_custom_text_changed(self._custom_edit.text())
 
     def _build_bg_row(self) -> QWidget:
-        """底色行（与明暗同一栏）：预设底色 + 自定义色块 + HEX 输入。"""
+        """底色预设、自定义色块与 HEX 输入。"""
         bg_wrap = QWidget()
         bg_row = QHBoxLayout(bg_wrap)
         bg_row.setContentsMargins(0, 0, 0, 0)
@@ -365,20 +331,21 @@ class SettingsDialog(OverlayDialog):
         bg_tag.setVisible(False)
         bg_row.addWidget(bg_tag)
         bg_row.addStretch(1)
-        from mihomehub.ui.si_theme import compatible_background
+        # 兼容旧版固定明暗配置，直到用户主动选择底色。
+        self._original_mode = settings_store.get_theme_mode()
+        self._pending_mode = self._original_mode
         self._original_bg = compatible_background(self._original_mode, board_store.get_bg())
         self._pending_bg = self._original_bg
         self._bg_group = QButtonGroup(self)
         self._bg_buttons = {}
-        # (值, 名称, 色点, 适用明暗) 跟随主题不锁明暗；浅底只配浅色，深底只配深色
         _bg_presets = (
-            (None, "跟随主题", None, "any"),
-            ("#F5F2EC", "米白", "#F5F2EC", "light"),
-            ("#20242A", "深灰", "#20242A", "dark"),
-            ("#DDE9E3", "青瓷", "#DDE9E3", "light"),
-            ("#F1E7D8", "暖沙", "#F1E7D8", "light"),
+            (None, "跟随主题"),
+            ("#F5F2EC", "米白"),
+            ("#20242A", "深灰"),
+            ("#DDE9E3", "青瓷"),
+            ("#F1E7D8", "暖沙"),
         )
-        for key, label, swatch, _kind in _bg_presets:
+        for key, label in _bg_presets:
             chip = QPushButton(label)
             chip.setAutoDefault(False)
             chip.setCheckable(True)
@@ -388,12 +355,11 @@ class SettingsDialog(OverlayDialog):
             chip.setCursor(Qt.PointingHandCursor)
             # 自绘 12px 色点：实底 + 1px 深色描边，浅色底也看得清；
             # 「跟随主题」不带色点（它没有固定底色，图标反而挤占文字）。
-            if swatch:
-                chip.setIcon(self._bg_swatch_icon(swatch))
+            if key:
+                chip.setIcon(self._bg_swatch_icon(key))
             chip.setIconSize(QSize(12, 12))
             self._bg_group.addButton(chip)
             chip.clicked.connect(lambda _=False, v=key: self._on_bg_selected(v))
-            chip.setProperty("bgKind", _kind)
             self._bg_buttons[key] = chip
             bg_row.addWidget(chip)
         self._bg_custom_label = QLabel("自定义")
@@ -682,7 +648,7 @@ class SettingsDialog(OverlayDialog):
                 f"color: {SiColors.TEXT_PRIMARY}; background: transparent; font-size: 10pt;")
         for desc in (self._tray_desc, self._start_min_desc, self._fab_desc,
                      self._theme_desc, self._color_desc, self._autostart_desc,
-                     self._bg_custom_label, self._mode_tag,
+                     self._bg_custom_label,
                      self._hide_desc, self._scale_desc,
                      self._update_desc, self._density_desc):
             desc.setStyleSheet(
@@ -697,7 +663,6 @@ class SettingsDialog(OverlayDialog):
             f"QPushButton {{ background: {SiColors.THEME}; border: none; border-radius: 8px; "
             f"padding: 7px 18px; color: {SiColors.ON_THEME_TEXT}; font-weight: 600; }}"
             f"QPushButton:hover {{ background: {SiColors.THEME_HOVER}; }}")
-        apply_combo_qss(self._theme_combo)
         self._color_group.setExclusive(False)
         for key, button in self._color_buttons.items():
             button.setChecked(key == self._pending_color or (key == "custom" and self._pending_color.startswith("#")))
@@ -728,7 +693,6 @@ class SettingsDialog(OverlayDialog):
             switch.style_data.background_color_ending = QColor(SiColors.THEME)
             switch.style_data.thumb_color_checked = QColor(SiColors.SWITCH_THUMB)
             switch.update()
-        self._theme_combo.set_arrow_color(SiColors.TEXT_SECONDARY)
         # 界面缩放下拉同样随主题刷新（遗漏曾致切主题后仍保持旧深色样式）
         apply_combo_qss(self._scale_combo, editable=True)
         self._scale_combo.set_arrow_color(SiColors.TEXT_SECONDARY)
@@ -766,18 +730,6 @@ class SettingsDialog(OverlayDialog):
         self._apply_styles()
         self._on_tray_toggled(self._tray_toggle.isChecked())
         self._apply_autostart_state(self._autostart_supported)
-
-    def _on_theme_selected(self, text: str) -> None:
-        """下拉选择即预览生效（宿主主窗口负责应用与重建）。"""
-        mode = _THEME_LABEL_TO_MODE.get(text, "system")
-        if mode == self._pending_mode:
-            return
-        self._pending_mode = mode
-        self._pending_bg = None
-        self._refresh_bg_buttons()
-        win = self.parent()
-        if hasattr(win, "apply_app_bg"):
-            win.apply_app_bg(None, mode=mode)
 
     def _on_color_selected(self, color: str) -> None:
         if color == "custom":
@@ -849,7 +801,7 @@ class SettingsDialog(OverlayDialog):
         # 互斥，否则选「自定义」时旧预设仍保留选中框。
         self._bg_group.setExclusive(False)
         for key, chip in self._bg_buttons.items():
-            chip.setChecked((key is None and not current)
+            chip.setChecked((key is None and self._pending_mode == "system")
                             or (key is not None and key.lower() == current))
         self._bg_group.setExclusive(True)
         self._apply_bg_chip_style()
@@ -890,19 +842,14 @@ class SettingsDialog(OverlayDialog):
                     " border-radius: 6px; }")
         self._bg_group.setExclusive(True)
 
-    def _update_bg_availability(self) -> None:
-        """底色决定明暗后不再禁用任何预设：全部可选，直接按亮度推导模式。"""
-        for chip in self._bg_buttons.values():
-            chip.setEnabled(True)
-            chip.setToolTip("")
-        self._apply_bg_chip_style()
-        return
-
     def _on_bg_selected(self, value) -> None:
-        if (value or "").lower() == (self._pending_bg or "").lower():
+        mode = background_mode(value) if value else "system"
+        if ((value or "").lower() == (self._pending_bg or "").lower()
+                and mode == self._pending_mode):
             self._refresh_bg_buttons()
             return
         self._pending_bg = value
+        self._pending_mode = mode
         self._refresh_bg_buttons()
         self._apply_bg_preview()
 
@@ -928,27 +875,14 @@ class SettingsDialog(OverlayDialog):
         return True
 
     def _apply_bg_preview(self) -> None:
-        self._pending_mode = self._effective_mode()
-        self._theme_combo.setCurrentText(_THEME_MODE_LABELS[self._pending_mode])
         win = self.parent()
         if hasattr(win, "apply_app_bg"):
             win.apply_app_bg(self._pending_bg, mode=self._pending_mode)
         else:
             self._apply_dialog_backdrop()
 
-    def _effective_mode(self) -> str:
-        """由底色亮度推导明暗：无底色→system；暗底→dark；亮底→light。"""
-        bg = self._pending_bg
-        if not bg:
-            return "system"
-        color = QColor(bg)
-        if not color.isValid():
-            return "system"
-        from mihomehub.ui.si_theme import background_mode
-        return background_mode(bg)
-
     def _apply_dialog_backdrop(self) -> None:
-        """让设置窗口本体的面板底色跟随所选底色，替代已删除的明暗栏。"""
+        """让设置窗口面板跟随所选底色。"""
         bg = self._pending_bg
         if not bg:
             self._panel.setStyleSheet(self._panel_qss())

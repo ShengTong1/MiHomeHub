@@ -1,5 +1,5 @@
 ﻿# -*- coding: utf-8 -*-
-"""设置-主题页：外观模式与背景色合并为「外观颜色」，底色按明暗联动。"""
+"""设置主题页的外观底色、主题色与缩放控件。"""
 import os
 import sys
 import unittest
@@ -7,7 +7,7 @@ from PySide6.QtCore import QSize
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 _app = QApplication.instance() or QApplication(sys.argv)
 from mihomehub.ui.settings_dialog import SettingsDialog
@@ -36,18 +36,23 @@ class LookSectionTest(unittest.TestCase):
         self.assertFalse(hasattr(self.dlg, "_diag_btn"))
         self.assertTrue(hasattr(self.dlg, "_update_toggle"))  # 自动检测新版本保留
 
-    def test_mode_selection_and_all_bg_enabled(self):
-        self.assertFalse(self.dlg._theme_combo.isHidden())
-        self.dlg._update_bg_availability()
+    def test_background_controls_without_mode_selector(self):
+        self.assertFalse(hasattr(self.dlg, "_theme_combo"))
+        self.assertNotIn("明暗", [label.text() for label in self.dlg.findChildren(QLabel)])
         self.assertTrue(all(b.isEnabled() for b in self.dlg._bg_buttons.values()))
+        self.assertFalse(self.dlg._scale_combo.isHidden())
 
-    def test_effective_mode_follows_bg(self):
-        self.dlg._pending_bg = None
-        self.assertEqual(self.dlg._effective_mode(), "system")
-        self.dlg._pending_bg = "#F5F2EC"
-        self.assertEqual(self.dlg._effective_mode(), "light")
-        self.dlg._pending_bg = "#20242A"
-        self.assertEqual(self.dlg._effective_mode(), "dark")
+    def test_mode_follows_bg_presets_and_custom_hex(self):
+        for bg, mode in (("#F5F2EC", "light"), ("#20242A", "dark"), (None, "system")):
+            self.dlg._bg_buttons[bg].click()
+            self.assertEqual(self.dlg._pending_mode, mode)
+            self.assertEqual(self.dlg._pending_bg, bg)
+        self.dlg._on_bg_text_edited("241536")
+        self.assertEqual(self.dlg._pending_bg, "#241536")
+        self.assertEqual(self.dlg._pending_mode, "dark")
+        self.dlg._on_bg_text_edited("#efe0d0")
+        self.assertEqual(self.dlg._pending_bg, "#efe0d0")
+        self.assertEqual(self.dlg._pending_mode, "light")
 
     def test_dialog_backdrop_follows_bg(self):
         self.dlg._pending_bg = "#F5F2EC"
